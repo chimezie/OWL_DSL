@@ -30,6 +30,7 @@ _nlp_loaded = False
 
 
 # https://github.com/explosion/spaCy/blob/master/spacy/glossary.py
+@lru_cache(maxsize=2048)
 def _get_nlp():
     """Load the spaCy English model, returning None if unavailable."""
     try:
