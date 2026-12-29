@@ -32,11 +32,6 @@ MY_DEFINITION = NS + "myDefinition"
 
 
 @pytest.mark.requires_nlp
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="_get_nlp() loads the spaCy model on every call",
-)
 def test_spacy_model_is_loaded_once():
     """
     `_get_nlp()` loads the spaCy model again for every new term
@@ -52,22 +47,7 @@ def test_spacy_model_is_loaded_once():
 
     Remember the outcome of the first call, whether that is a model or `None`, and return it from then on.
 
-    ## Debugging
-
-    The failure is in the test process: debug the pytest configuration for this test, with `--runxfail` under
-    *Additional Arguments*. `tests/debug_cues/check_spacy_model_reloaded.py` re-checks every value below. Rerun until
-    it passes:
-
-        until uv run pytest 'tests/test_performance_hotspots.py::test_spacy_model_is_loaded_once' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
-
-    Breakpoint (line as of 2026-12-28; search for the code shown if it has moved):
-
-    1. **The model is loaded.** `src/owl_dsl/__init__.py:38`, `_get_nlp`, `return spacy.load("en_core_web_sm")`. No
-       condition. It stops twice now, once for each call. Look at the second stop.
-       - `_nlp_loaded` → `False`, and `globals()['nlp']` → `None`: nothing was remembered from the first call.
-       - After the fix: fires once only. The second stop no longer happens.
-
-    Replicating test: `tests/test_performance_hotspots.py::test_spacy_model_is_loaded_once`
+    Fixed by using lru.cache on _get_nlp()
     """
     first = _get_nlp()
     if first is None:
