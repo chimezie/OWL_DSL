@@ -160,7 +160,7 @@ def test_some_restriction():
 
 @pytest.mark.golden
 def test_only_restriction():
-    """ONLY restriction renders identically to SOME."""
+    """An ONLY restriction keeps the word "only"."""
     base = "https://github.com/chimezie/owl_dsl/golden#"
     onto = pyhornedowl.PyIndexedOntology()
     onto.prefix_mapping.add_default_prefix_names()
@@ -183,7 +183,7 @@ def test_only_restriction():
     )
 
     rendered = _make_handler(onto).handle_owl_class(base + "Owner")
-    assert rendered == "The Owner is defined as has pet an Animal"
+    assert rendered == "The Owner is defined as has pet only an Animal"
 
 
 @pytest.mark.golden
@@ -219,7 +219,7 @@ def test_value_restriction():
 
 @pytest.mark.golden
 def test_disjunction():
-    """Disjunction renders with 'and' instead of 'or'."""
+    """A disjunction renders with 'or'."""
     base = "https://github.com/chimezie/owl_dsl/golden#"
     onto = pyhornedowl.PyIndexedOntology()
     onto.prefix_mapping.add_default_prefix_names()
@@ -237,7 +237,7 @@ def test_disjunction():
     )
 
     rendered = _make_handler(onto).handle_owl_class(base + "Pet")
-    assert rendered == "The Pet is defined as is a Cat and a Dog"
+    assert rendered == "The Pet is defined as a Cat or a Dog"
 
 
 @pytest.mark.golden

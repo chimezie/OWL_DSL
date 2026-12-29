@@ -13,27 +13,151 @@ role_restriction_wo_articles:
 
 standard_role_restriction_is_phrasing: []
 
+# Each attribute's phrasing: [singular, plural, question]. The renderer gives each filler an indefinite article, so
+# templates are written to read well before "a/an <filler>" (for example "has {} as its intent", not "has the intent {}").
 role_restriction_phrasing:
+  # Role group gathers attributes that hold together. It is rendered as "something that <attributes>", so a verb is
+  # needed to attach it to the concept it defines ("a disease that is characterized by something that is located in…").
   'http://snomed.info/id/609096000':
-    - '{}'
-    - '{}'
-    - 'What is true of {}?'
-  'http://snomed.info/id/246075003':
-    - '{} causes'
-    - '{} causes'
+    - 'is characterized by {}'
+    - 'are characterized by {}'
+    - 'What characterizes {}?'
+  'http://snomed.info/id/246075003':  # Causative agent
+    - 'is caused by {}'
+    - 'are caused by {}'
     - 'What is {} caused by?'
-  'http://snomed.info/id/726542003':
+  'http://snomed.info/id/726542003':  # Has disposition
     - 'has the disposition of {}'
     - 'have the disposition of {}'
     - 'What disposition does {} have?'
-  'http://snomed.info/id/127489000':
-    - 'has an active ingredient {}'
-    - 'have active ingredients {}'
+  'http://snomed.info/id/127489000':  # Has active ingredient
+    - 'has {} as an active ingredient'
+    - 'have {} as active ingredients'
     - 'What active ingredients does {} have?'
-  'http://snomed.info/id/738774007':
+  'http://snomed.info/id/738774007':  # Is modification of
     - 'is a modification of {}'
     - 'are modifications of {}'
     - 'What is {} a modification of?'
+  'http://snomed.info/id/363698007':  # Finding site
+    - 'is located in {}'
+    - 'are located in {}'
+    - 'Where is {} located?'
+  'http://snomed.info/id/116676008':  # Associated morphology
+    - 'has {}'
+    - 'have {}'
+    - 'What is the morphology of {}?'
+  'http://snomed.info/id/370135005':  # Pathological process
+    - 'involves {}'
+    - 'involve {}'
+    - 'What pathological process does {} involve?'
+  'http://snomed.info/id/42752001':  # Due to
+    - 'is due to {}'
+    - 'are due to {}'
+    - 'What is {} due to?'
+  'http://snomed.info/id/246454002':  # Occurrence
+    - 'occurs during {}'
+    - 'occur during {}'
+    - 'When does {} occur?'
+  'http://snomed.info/id/263502005':  # Clinical course
+    - 'has {} as its clinical course'
+    - 'have {} as their clinical course'
+    - 'What is the clinical course of {}?'
+  'http://snomed.info/id/255234002':  # After
+    - 'occurs after {}'
+    - 'occur after {}'
+    - 'What does {} occur after?'
+  'http://snomed.info/id/246090004':  # Associated finding
+    - 'is about {}'
+    - 'are about {}'
+    - 'What finding is {} about?'
+  'http://snomed.info/id/363714003':  # Interprets
+    - 'interprets {}'
+    - 'interpret {}'
+    - 'What does {} interpret?'
+  'http://snomed.info/id/363713009':  # Has interpretation
+    - 'has {} as its interpretation'
+    - 'have {} as their interpretation'
+    - 'What is the interpretation of {}?'
+  'http://snomed.info/id/246093002':  # Component
+    - 'has {} as a component'
+    - 'have {} as a component'
+    - 'What component does {} have?'
+  'http://snomed.info/id/272741003':  # Laterality
+    - 'has {} as its laterality'
+    - 'have {} as their laterality'
+    - 'What is the laterality of {}?'
+  'http://snomed.info/id/260686004':  # Method
+    - 'is performed by {}'
+    - 'are performed by {}'
+    - 'What method is {} performed by?'
+  'http://snomed.info/id/405813007':  # Procedure site - Direct
+    - 'is performed directly on {}'
+    - 'are performed directly on {}'
+    - 'What is {} performed directly on?'
+  'http://snomed.info/id/405814001':  # Procedure site - Indirect
+    - 'is performed indirectly on {}'
+    - 'are performed indirectly on {}'
+    - 'What is {} performed indirectly on?'
+  'http://snomed.info/id/363700003':  # Direct morphology
+    - 'acts directly on {}'
+    - 'act directly on {}'
+    - 'What morphology does {} act directly on?'
+  'http://snomed.info/id/363699004':  # Direct device
+    - 'acts directly on {}'
+    - 'act directly on {}'
+    - 'What device does {} act directly on?'
+  'http://snomed.info/id/363701004':  # Direct substance
+    - 'acts directly on {}'
+    - 'act directly on {}'
+    - 'What substance does {} act directly on?'
+  'http://snomed.info/id/424226004':  # Using device
+    - 'uses {}'
+    - 'use {}'
+    - 'What device does {} use?'
+  'http://snomed.info/id/424361007':  # Using substance
+    - 'uses {}'
+    - 'use {}'
+    - 'What substance does {} use?'
+  'http://snomed.info/id/260507000':  # Access
+    - 'uses {} as its access'
+    - 'use {} as their access'
+    - 'What access does {} use?'
+  'http://snomed.info/id/363702006':  # Has focus
+    - 'focuses on {}'
+    - 'focus on {}'
+    - 'What does {} focus on?'
+  'http://snomed.info/id/363703001':  # Has intent
+    - 'has {} as its intent'
+    - 'have {} as their intent'
+    - 'What is the intent of {}?'
+  'http://snomed.info/id/116686009':  # Has specimen
+    - 'uses {} as its specimen'
+    - 'use {} as their specimen'
+    - 'What specimen does {} use?'
+  'http://snomed.info/id/408729009':  # Finding context
+    - 'has {} as its finding context'
+    - 'have {} as their finding context'
+    - 'What is the finding context of {}?'
+  'http://snomed.info/id/408731000':  # Temporal context
+    - 'has {} as its temporal context'
+    - 'have {} as their temporal context'
+    - 'What is the temporal context of {}?'
+  'http://snomed.info/id/408732007':  # Subject relationship context
+    - 'concerns {}'
+    - 'concern {}'
+    - 'Who does {} concern?'
+  'http://snomed.info/id/411116001':  # Has manufactured dose form
+    - 'is manufactured as {}'
+    - 'are manufactured as {}'
+    - 'What dose form is {} manufactured as?'
+  'http://snomed.info/id/762949000':  # Has precise active ingredient
+    - 'has {} as its precise active ingredient'
+    - 'have {} as their precise active ingredient'
+    - 'What is the precise active ingredient of {}?'
+  'http://snomed.info/id/732943007':  # Has basis of strength substance
+    - 'has its strength based on {}'
+    - 'have their strength based on {}'
+    - 'What substance is the strength of {} based on?'
 
 reflexive_roles:
   - 'http://snomed.info/id/738774007':

@@ -10,6 +10,17 @@ The 1.0 release marks a fundamental shift from a lightweight rendering utility t
 
 ---
 
+## [Unreleased]
+
+### Fixed
+- Nested conditions read as relative clauses: "a person that plays a role",
+  or "something that plays a role" when no class is named.
+- Unions render with "or" (two-member unions said "and").
+- Universal (allValuesFrom) restrictions keep "only"; they were phrased as
+  existential ones, and could be merged with them into one sentence.
+- Later sentences that start with class names keep their verb ("It is a ...").
+- `py-horned-owl` is held below 3.0, whose API differs.
+
 ## [1.0.1] - 2026-09-27
 
 ### Fixed
