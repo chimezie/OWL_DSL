@@ -131,11 +131,6 @@ def entity_list_calls(count: int) -> dict[str, int]:
     }
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="the renderer lists every entity again for each property",
-)
 def test_entity_lists_are_not_rebuilt_for_each_property():
     """
     `CNLRenderer` lists every class and property of the ontology again for each property that it renders
@@ -156,26 +151,7 @@ def test_entity_lists_are_not_rebuilt_for_each_property():
     2. The `is_data_prop` test in `extract_definitional_phrases` lists the data properties each time. Keep them as a
        set too.
 
-    ## Debugging
-
-    The failure is in the test process: debug the pytest configuration for this test, with `--runxfail` under
-    *Additional Arguments*. `tests/debug_cues/check_entity_iri_set_rebuilt.py` re-checks every value below. Rerun
-    until it passes:
-
-        until uv run pytest 'tests/test_performance_hotspots.py::test_entity_lists_are_not_rebuilt_for_each_property' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
-
-    Breakpoints (lines as of 2026-12-28; search for the code shown if they have moved), both in
-    `src/owl_dsl/renderer.py`:
-
-    1. **The set is built again.** Line 736, `_get_entity_by_iri`, `known.update(self.ontology.get_classes())`.
-       Condition: `len(self._entity_by_iri) == 1`, which skips the first, legitimate build.
-       - `len(self._entity_by_iri)` → `1`: one property is cached already, but the set it was found in was discarded.
-       - `self.ontology.calls['get_classes']` → `1`, and this line is about to make it 2.
-       - After the fix: no longer fires with this condition.
-    2. **The data properties are listed again.** Line 930, `extract_definitional_phrases`,
-       `is_data_prop = prop_iri in self.ontology.get_data_properties()`. Condition: `len(self._entity_by_iri) == 2`.
-       - `self.ontology.calls['get_data_properties']` → `4` now. After the fix it stays the same at every stop.
-       - After the fix: may still fire, but it reads the stored set.
+    Fixed by caching all known IRIs and data properties
 
     ## Layers
 

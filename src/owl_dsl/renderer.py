@@ -312,6 +312,8 @@ class CNLRenderer:
         self._entity_by_iri = {}
         if self.ontology is not None:
             self._load_ontology_title()
+        self.all_known_iris = set()
+        self.data_properties = set()
 
     def _load_ontology_title(self):
         """Scan ontology components for ``dc:title``."""
@@ -732,12 +734,13 @@ class CNLRenderer:
         cached = self._entity_by_iri.get(iri)
         if cached is not None:
             return cached
-        known = set()
-        known.update(self.ontology.get_classes())
-        known.update(self.ontology.get_object_properties())
-        known.update(self.ontology.get_data_properties())
-        known.update(self.ontology.get_annotation_properties())
-        if iri not in known:
+        if not self.all_known_iris:
+            self.all_known_iris.update(self.ontology.get_classes())
+            self.all_known_iris.update(self.ontology.get_object_properties())
+            self.data_properties = self.ontology.get_data_properties()
+            self.all_known_iris.update(self.data_properties)
+            self.all_known_iris.update(self.ontology.get_annotation_properties())
+        if iri not in self.all_known_iris:
             raise IndexError(f"No entity found for IRI: {iri}")
         self._entity_by_iri[iri] = iri
         return iri
@@ -927,7 +930,7 @@ class CNLRenderer:
                             self._get_entity_by_iri(prop_iri)
                         except IndexError:
                             continue
-                        is_data_prop = prop_iri in self.ontology.get_data_properties()
+                        is_data_prop = prop_iri in self.data_properties
                         prop_labels = self.ontology.get_annotations(
                             prop_iri, RDFS_LABEL
                         )
