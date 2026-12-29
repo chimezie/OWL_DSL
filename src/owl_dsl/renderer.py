@@ -133,6 +133,11 @@ def _is_data_restriction(expr) -> bool:
     return isinstance(expr, _DATA_RESTRICTION_TYPES)
 
 
+def _is_universal(expr) -> bool:
+    """Return True for an "only" (allValuesFrom) restriction."""
+    return isinstance(expr, (ObjectAllValuesFrom, DataAllValuesFrom))
+
+
 def _get_property_expr(expr):
     """Return the property expression from *expr*.
 
@@ -439,6 +444,57 @@ class CNLRenderer:
             name = None
         return name
 
+    def _needs_something(self, expr) -> bool:
+        """True if *expr* has no class name to head a noun phrase."""
+        if _is_restriction(expr):
+            return True
+        if isinstance(expr, ObjectIntersectionOf):
+            return all(_is_restriction(m) for m in expr.first)
+        return False
+
+    def render_noun_phrase(self, expr, article: bool = True) -> str:
+        """Render a class expression as a noun phrase.
+
+        Used for restriction fillers and members of logical lists, so that
+        nested conditions read as relative clauses: "a person that plays a
+        role", or "something that plays a role" when no class is named.
+        """
+        if _is_restriction(expr):
+            return f"something that {self.render_owl_class(expr, anonymous=True)}"
+
+        if isinstance(expr, ObjectIntersectionOf):
+            members = list(expr.first)
+            named = [m for m in members if isinstance(m, Class)]
+            clauses = [
+                self.render_owl_class(m, anonymous=True)
+                for m in members
+                if _is_restriction(m)
+            ]
+            if clauses and len(named) + len(clauses) == len(members):
+                if named:
+                    names = [self.render_owl_class(c) for c in named]
+                    if article:
+                        names = [prefix_with_indefinite_article(n) for n in names]
+                    head = pretty_print_list(names, and_char=", and ")
+                else:
+                    head = "something"
+                return f"{head} that {pretty_print_list(clauses, and_char=', and ')}"
+
+        if isinstance(expr, ObjectUnionOf) and any(
+            self._needs_something(m) for m in expr.first
+        ):
+            return pretty_print_list(
+                [self.render_noun_phrase(m, article) for m in expr.first],
+                and_char=", or ",
+                binary_op="or",
+            )
+
+        if isinstance(expr, (ObjectIntersectionOf, ObjectUnionOf)):
+            name = self.render_owl_class(expr)
+        else:
+            name = self.render_readable_owl_class(expr)
+        return prefix_with_indefinite_article(name) if article else name
+
     def render_readable_owl_class(
         self,
         owl_class,
@@ -450,19 +506,12 @@ class CNLRenderer:
         Unlike `handle_owl_class`, which generates a full definition, this
         method focuses on the "naming" aspect of the class.
         """
-        if isinstance(owl_class, (ObjectIntersectionOf, ObjectUnionOf)):
-            items = list(owl_class.first)
-            names = [self.render_owl_class(c) for c in items]
-            if len(names) == 0:
-                return ""
-            if len(names) == 1:
-                return names[0]
-            if len(names) == 2:
-                if isinstance(owl_class, ObjectUnionOf):
-                    return f"{names[0]} or {names[1]}"
-                return f"{names[0]} that {names[1]}"
-            result = f"{names[0]} that {names[1]}"
-            return result + f" and {pretty_print_list(names[2:], and_char=', and ')}"
+        if isinstance(owl_class, ObjectUnionOf):
+            return self.render_owl_class(owl_class)
+        if isinstance(owl_class, ObjectIntersectionOf):
+            if any(_is_restriction(m) for m in owl_class.first):
+                return self.render_noun_phrase(owl_class, article=False)
+            return self.render_owl_class(owl_class)
 
         if isinstance(owl_class, (str, int, float, bool)):
             if isinstance(owl_class, str):
@@ -535,6 +584,12 @@ class CNLRenderer:
         if isinstance(owl_class, (DataProperty, AnnotationProperty)):
             return _get_local_name(str(owl_class.first))
 
+        if isinstance(owl_class, ObjectIntersectionOf) and any(
+            _is_restriction(m) for m in owl_class.first
+        ):
+            if all(isinstance(m, Class) or _is_restriction(m) for m in owl_class.first):
+                return self.render_noun_phrase(owl_class, article=False)
+
         if isinstance(owl_class, (ObjectUnionOf, ObjectIntersectionOf)):
             s = []
             for x in owl_class.first:
@@ -561,13 +616,8 @@ class CNLRenderer:
                 )
             if isinstance(owl_class, (ObjectSomeValuesFrom, DataSomeValuesFrom)):
                 return self.render_restrictions(anonymous, custom_phrases, owl_class)
-            if isinstance(owl_class, (ObjectAllValuesFrom, DataAllValuesFrom)):
-                return self.render_restrictions(
-                    anonymous,
-                    custom_phrases,
-                    owl_class,
-                    label_based_template="{prefix}{prop_label} only {value_name}",
-                )
+            if _is_universal(owl_class):
+                return self.render_restrictions(anonymous, custom_phrases, owl_class)
             if isinstance(owl_class, (ObjectHasValue, DataHasValue)):
                 return self.render_restrictions(
                     anonymous,
@@ -655,12 +705,11 @@ class CNLRenderer:
         indefinate_article: bool = True,
     ) -> str:
         """Render an OWL restriction (someValuesFrom, allValuesFrom, hasValue) as CNL."""
-        restriction_value = self.render_readable_owl_class(_get_filler(owl_class))
-        value_name = (
-            prefix_with_indefinite_article(restriction_value)
-            if indefinate_article
-            else restriction_value
+        value_name = self.render_noun_phrase(
+            _get_filler(owl_class), article=indefinate_article
         )
+        if _is_universal(owl_class):
+            value_name = f"only {value_name}"
         if custom_phrases and self.custom_role_rendering:
             return custom_phrases[0].format(value_name)
         prop_iri = _get_property_iri(owl_class)
@@ -719,13 +768,17 @@ class CNLRenderer:
             name_or_pronoun = self.handle_first_definitional_phrase(
                 definitional_phrases, name
             )
-            definitional_phrases.append(f"{name_or_pronoun} {prefix} that {suffix}")
+            verb = " is" if name_or_pronoun == "It" else ""
+            definitional_phrases.append(
+                f"{name_or_pronoun}{verb} {prefix} that {suffix}"
+            )
         elif named_owl_class_block:
             name_or_pronoun = self.handle_first_definitional_phrase(
                 definitional_phrases, name
             )
             block_phrase = pretty_print_list(named_owl_class_block, and_char=", and ")
-            definitional_phrases.append(f"{name_or_pronoun} {block_phrase}")
+            verb = " is" if name_or_pronoun == "It" else ""
+            definitional_phrases.append(f"{name_or_pronoun}{verb} {block_phrase}")
         else:
             name_or_pronoun = self.handle_first_definitional_phrase(
                 definitional_phrases, name
@@ -761,26 +814,47 @@ class CNLRenderer:
                         name_or_pronoun = self.handle_first_definitional_phrase(
                             definitional_phrases, owl_class_definition
                         )
+                        members = list(owl_class.first)
+                        # "It X or Y" when every member is a condition
+                        predicates = name_or_pronoun == "It" and all(
+                            _is_restriction(m) for m in members
+                        )
                         disjunction = pretty_print_list(
                             [
-                                *map(
-                                    lambda i: prefix_with_indefinite_article(
-                                        self.render_owl_class(i)
-                                    ),
-                                    owl_class.first,
+                                (
+                                    self.render_owl_class(m, anonymous=True)
+                                    if predicates
+                                    else self.render_noun_phrase(m)
                                 )
+                                for m in members
                             ],
                             and_char=", or ",
+                            binary_op="or",
+                        )
+                        verb = (
+                            " is" if name_or_pronoun == "It" and not predicates else ""
                         )
                         definitional_phrases.append(
-                            f"{name_or_pronoun} is {disjunction}"
+                            f"{name_or_pronoun}{verb} {disjunction}"
                         )
                     else:
                         self.extract_conjunction_phrases(
                             owl_class, definitional_phrases, owl_class_definition
                         )
             elif self.is_restriction_key(key):
-                for prop_iri, _group in groupby(group, lambda i: _get_property_iri(i)):
+                # each "only" restriction gets its own sentence, after the others
+                keyed = sorted(
+                    (
+                        (_get_property_iri(r), _is_universal(r) and n + 1, r)
+                        for n, r in enumerate(group)
+                    ),
+                    key=lambda item: int(item[1]),
+                )
+                for (prop_iri, universal), items in groupby(
+                    keyed, lambda item: item[:2]
+                ):
+                    _group = [item[2] for item in items]
+                    only = "only " if universal else ""
                     if prop_iri in map(str, _PROPERTIES_TO_SKIP):
                         continue
                     cnl_phrase = self.relevant_role_restriction_cnl_phrasing.get(
@@ -810,9 +884,6 @@ class CNLRenderer:
                         singular_phrase, plural_phrase, prompt = cnl_phrase
                         values = []
                         for restriction in _group:
-                            concept_name = self.render_owl_class(
-                                _get_filler(restriction)
-                            )
                             is_cardinality = isinstance(
                                 restriction,
                                 (
@@ -824,16 +895,15 @@ class CNLRenderer:
                                     DataExactCardinality,
                                 ),
                             )
-                            values.append(
-                                prefix_with_indefinite_article(concept_name)
-                                if (
-                                    prop_iri is None
-                                    or URIRef(prop_iri)
-                                    not in self.role_restriction_wo_articles
-                                )
-                                and not is_cardinality
-                                else concept_name
+                            article = not is_cardinality and (
+                                prop_iri is None
+                                or URIRef(prop_iri)
+                                not in self.role_restriction_wo_articles
                             )
+                            value = self.render_noun_phrase(
+                                _get_filler(restriction), article=article
+                            )
+                            values.append(f"{only}{value}")
                         name_or_pronoun = self.handle_first_definitional_phrase(
                             definitional_phrases, owl_class_definition
                         )
@@ -846,9 +916,9 @@ class CNLRenderer:
                         ).format(values_list)
                         definitional_phrase = f"{name_or_pronoun} {phrase}"
                         if owl_class_def_info and prompt is not None:
-                            owl_class_def_info[prompt.format(owl_class_name_phrase)] = (
-                                definitional_phrase
-                            )
+                            question = prompt.format(owl_class_name_phrase)
+                            if not (universal and question in owl_class_def_info):
+                                owl_class_def_info[question] = definitional_phrase
                         definitional_phrases.append(definitional_phrase)
                     else:
                         if prop_iri is None:
@@ -893,20 +963,19 @@ class CNLRenderer:
                                 ):
                                     pass
                                 else:
-                                    values.append(
-                                        prefix_with_indefinite_article(
-                                            self.render_readable_owl_class(
-                                                _get_filler(restriction)
-                                            )
-                                        )
+                                    value = self.render_noun_phrase(
+                                        _get_filler(restriction)
                                     )
+                                    values.append(f"{only}{value}")
                             values_phrase = pretty_print_list(values, and_char=", and ")
                             phrase = f"{prop_label} {values_phrase}"
                             definitional_phrase = f"{name_or_pronoun} {phrase}"
                             if owl_class_def_info is not None:
-                                owl_class_def_info[
+                                question = (
                                     f"What is {owl_class_name_phrase} {prop_label}?"
-                                ] = definitional_phrase
+                                )
+                                if not (universal and question in owl_class_def_info):
+                                    owl_class_def_info[question] = definitional_phrase
                             definitional_phrases.append(definitional_phrase)
                         else:
                             warnings.warn(f"Unsupported property type: {prop_iri}")
