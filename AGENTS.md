@@ -126,7 +126,8 @@ os.remove(sqlite_file)
 
 ## Debugging Failing Tests
 
-When a failing test is to be fixed, the developer makes the fix (unless you are given explicit permission to do so and, in which case, this debugging section would not apply). The agent diagnoses the failure, then gives the developer, in its reply, everything needed to debug it: the run configuration, the rerun loop, the breakpoints with their conditions and current values, and cues to the solution (where to change, what to test for, what the test requires). The agent does not edit library code unless asked to, and it does not give finished code for the fix.
+When a failing test is to be fixed, the developer makes the fix (unless you are given explicit permission to do so and, in which case, this debugging section would not apply). 
+The agent diagnoses the failure, then gives the developer, in its reply, everything needed to debug it: the run configuration, the rerun loop, the breakpoints with their conditions and current values, and cues to the solution (where to change, what to test for, what the test requires). The agent does not edit library code unless asked to, and it does not give finished code for the fix.
 
 Every `xfail` replicating test carries a `## Debugging` section in its docstring, after `## How to fix` and before the
 `Replicating test:` line. It lets a developer step through the failure in the PyDev debugger (PyCharm) and know when the
@@ -153,6 +154,24 @@ fix is complete. Write it as follows.
   the test that exposes it.
 - **Verify the cues by script before writing them down.** Run the reproduction under `python -m pdb` in batch mode,
   with absolute paths in `b <path>:<line>, <condition>`, and print the documented expressions. Record the values it
-  prints, not the values you expect. Keep that check as a script in `test/debug_cues/` (one per issue, for example
+  prints, not the values you expect. Keep that check as a script in `tests/debug_cues/` (one per issue, for example
   `check_s3.py`), so the cues can be re-verified after the code moves.
-- **When the test is fixed**, remove its `xfail` marker and shorten `## Debugging` to one line that names the fix.
+- **Name the commit** that the line numbers and values were recorded on. Run Black before recording them. After each
+  merge, rerun the cue scripts and correct the cues of the issues that are still open.
+- **Verify the "after" values too.** Apply a trial fix in a scratch copy, never in the repository, and run every
+  documented command there. A reproduction command must succeed once the defect is fixed; if it still fails, it has
+  found another defect.
+- **Warn about the tempting wrong fix.** If an obvious change passes the test but breaks something else, say so, and name
+  the control test that guards against it.
+- **Tests that capture the terminal** (for example, through Click's `CliRunner`) cannot be debugged with `pdb`. Say so,
+  and have the cue script run the command directly.
+- **Performance defects** that raise no error need no breakpoints. Give a measuring script that exits with 0 only when
+  the defect is fixed.
+- **Skipped is not passed.** If a test needs an optional dependency, say so in its docstring, and make sure that CI
+  installs it. Read the number of skipped tests in the CI log, not only the result.
+- **Several defects at once.** Give the order, the branch for each, and the expected test totals after each step. Defects
+  that change the same function share a branch.
+- **Before pushing a fix**, run `git show --stat HEAD` and confirm that it lists both the library file and the test file.
+  Wait for `gh pr checks --watch` before merging.
+- **When the test is fixed**, remove its `xfail` marker, shorten `## Debugging` to one line that names the fix, delete its
+  cue script, and correct any introduction that still says the test fails.

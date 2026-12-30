@@ -12,6 +12,7 @@ tests pass today.
 1. `test_render_rules_words_the_rules_of_an_owl_file`: the command crashes on every ontology.
 2. `test_a_subclass_rule_reads_as_an_english_sentence`: a stray variable appears in the sentence for a subclass rule.
 3. `test_a_rule_with_an_existential_head_is_worded`: the conclusion of the rule is worded `None`.
+4. `test_a_property_head_keeps_its_subject_after_a_property_body`: the conclusion does not say what it is about.
 
 Built-ins, and rule bodies that mix classes and properties, are covered in `test_rule_renderer_n3_gaps.py`.
 """
@@ -346,3 +347,114 @@ def test_a_rule_with_an_existential_head_is_worded(owl_file):
     (rule,) = horn_from_n3(StringIO(n3))
     sentence = renderer.render_rule(rule)
     assert "None" not in sentence and "location" in sentence and "organ" in sentence
+
+
+# --- 4. property heads after a property body --------------------------------------------------------------------------
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="the head of a rule with a single property atom in its body loses its subject",
+)
+@pytest.mark.parametrize(
+    "head, conclusion",
+    [
+        ("?x :near ?y", "?x has ?y as their near"),
+        ("?y :near ?x", "?y has ?x as their near"),
+    ],
+    ids=["same-direction", "inverse"],
+)
+def test_a_property_head_keeps_its_subject_after_a_property_body(
+    owl_file, head, conclusion
+):
+    """
+    `RuleRenderer`: a rule from one property to another loses its subject ("If ?x has ?y as their location, then has ...")
+
+    **Severity:** Medium (the sentence is ambiguous) · **Component:** `owl_dsl.rule_renderer` (`render_rule_component`)
+
+    ## Summary
+
+    When a rule has one property atom in its body and one in its head, the conclusion does not name its subject. Subproperty
+    axioms and inverse properties give rules of this form. For an inverse, the reader takes the wrong subject from the
+    condition, so the sentence says something else than the rule.
+
+    ## Steps to reproduce
+
+    With the ontology in this file, saved as `onto.owl`:
+
+    ```python
+    from io import StringIO
+    import pyhornedowl
+    from fuxi.Horn.HornRules import horn_from_n3
+    from owl_dsl.rule_renderer import RuleRenderer
+
+    renderer = RuleRenderer(pyhornedowl.open_ontology('onto.owl'), 'http://example.org/')
+    for head in ('?x :near ?y', '?y :near ?x'):
+        rule, = horn_from_n3(StringIO(
+            f'@prefix : <http://example.org/> . {{ ?x :locatedIn ?y }} => {{ {head} }} .'))
+        print(renderer.render_rule(rule))
+    ```
+
+    ## Expected
+
+    ```
+    If ?x has ?y as their location, then ?x has ?y as their near.
+    If ?x has ?y as their location, then ?y has ?x as their near.
+    ```
+
+    ## Actual
+
+    ```
+    If ?x has ?y as their location, then has ?y as their near.
+    If ?x has ?y as their location, then has ?x as their near.
+    ```
+
+    ## What the test exercises
+
+    It renders both rules, and compares each whole sentence. (`:near` has no label, so its name is used.)
+
+    ## Root cause
+
+    The property branch of `render_rule_component` names the subject of a head only when `body_is_conjunction` is true. The
+    subject may be left out only after "Every ...", and a single property atom is not worded that way.
+
+    ## How to fix
+
+    This is the counterpart of `test_a_subclass_rule_reads_as_an_english_sentence`. The head needs to know whether the body
+    was worded "Every ...", and not whether it is a conjunction. The same condition corrects both branches.
+
+    The tempting fix is to name the subject in every head. It passes this test, but turns "Every Web Slinger has flying as
+    their means of locomotion." into "Every Web Slinger ?x has ...". `tests/test_introspective_rule_rendering.py` guards
+    against that.
+
+    ## Debugging
+
+    The failure is in the test process: debug the pytest configuration for this test, with `--runxfail` under
+    *Additional Arguments*. `tests/debug_cues/check_property_head_subject.py` re-checks every value below, for the first
+    rule. Rerun until it passes:
+
+        until uv run pytest 'tests/test_rule_cli_issues.py::test_a_property_head_keeps_its_subject_after_a_property_body' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
+
+    Breakpoints (lines as of commit 3dd653a; search for the code shown if they have moved), both in
+    `src/owl_dsl/rule_renderer.py`:
+
+    1. **The subject is left out.** Line 226, `render_rule_component`, `subject_prefix = (`. Condition:
+       `not rendering_body`, which selects the head.
+       - `subject.n3()` → `'?x'`, and `body_is_conjunction` → `False`.
+       - After the fix: may still fire, but `subject_prefix` becomes `'?x '`.
+    2. **The two parts are joined.** Line 111, `render_rule`, `if body.startswith("Every ")`. No condition.
+       - `body` → `'?x has ?y as their location'`.
+       - `head` → `'has ?y as their near'` now, `'?x has ?y as their near'` after the fix.
+       - After the fix: still fires.
+
+    Replicating test: `tests/test_rule_cli_issues.py::test_a_property_head_keeps_its_subject_after_a_property_body`
+    """
+    renderer = RuleRenderer(pyhornedowl.open_ontology(str(owl_file)), BASE)
+    (rule,) = horn_from_n3(
+        StringIO(f"@prefix : <{BASE}> . {{ ?x :locatedIn ?y }} => {{ {head} }} .")
+    )
+    assert (
+        renderer.render_rule(rule)
+        == f"If ?x has ?y as their location, then {conclusion}."
+    )
