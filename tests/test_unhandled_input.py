@@ -9,7 +9,8 @@ strict mode reports that as a failure, and the marker is removed. The ``control`
 after the fixes. All ontologies and rules here are synthetic. The tests cover these GitHub issues:
 
 * Issue #6: the two failing lint tests.
-* Issue #7: ``test_actions_open_an_ontology_with_an_equivalence_between_undeclared_classes``.
+* Issue #7: ``test_actions_open_an_ontology_with_an_equivalence_between_undeclared_classes``. Fixed: the test expects
+  ``PyHornedOWLImportClosureException``.
 * Issue #8: the three built-in tests and the conjunction test.
 
 ``test_list_ontologies_reports_counts_and_prefixes`` covers a defect without an issue yet: the action crashes on every
@@ -33,6 +34,7 @@ from pyhornedowl.model import (
 from rdflib import Graph, Literal, URIRef
 
 import test_introspective_rule_rendering as base  # reuses its ontology builder and namespaces
+from owl_dsl import PyHornedOWLImportClosureException
 from owl_dsl.annotations import configure_cnl_from_annotations
 from owl_dsl.cli import main
 from owl_dsl.rule_renderer import RuleRenderer
@@ -551,7 +553,7 @@ def test_lint_recognizes_existing_phrase_templates(tmp_path):
 UNDECLARED = """@prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix : <http://example.org/onto#> .
-<http://example.org/onto> a owl:Ontology .
+<http://example.org/onto> a owl:Ontology ; owl:imports <http://example.org/imported> .
 :A a owl:Class ; rdfs:label "a" .
 :X owl:equivalentClass :Y .
 """
@@ -561,82 +563,39 @@ def test_actions_open_an_ontology_with_an_equivalence_between_undeclared_classes
     tmp_path,
 ):
     """
-    No action can open an RDF ontology that states an equivalence for an undeclared class
+    An RDF ontology that states an equivalence for an undeclared class is refused with an explanation
 
     **Issue:** #7
 
-    ## What is wrong
+    ## What was wrong
 
-    `owl_dsl.review` stops with an error for a valid ontology that contains `:X owl:equivalentClass :Y`, "X and Y are
-    the same class", but never says that `X` is a class. This is common in files that link two ontologies: the
-    declarations are in the ontologies that the file imports. Every action is affected.
+    `owl_dsl.review` stopped with an unclear `ValueError` for an ontology that contains `:X owl:equivalentClass :Y`, "X and
+    Y are the same class", but does not itself declare that `X` is a class. This is common in files that link two
+    ontologies: the declarations are in the ontologies that the file imports.
 
     ## Why it happens
 
-    Each action in `main` (`src/owl_dsl/cli.py`) first opens the file with `pyhornedowl.open_ontology`. `pyhornedowl`
-    is py-horned-owl, the library that reads OWL files. In RDF, `owl:equivalentClass` is used for classes and also for
-    datatypes, so the library looks up what the left side is. It finds no declaration, and raises `ValueError`. OWL_DSL
-    does nothing about the error, so the error ends the command.
+    `pyhornedowl` is py-horned-owl, the library that reads OWL files. In RDF, `owl:equivalentClass` is used for classes and
+    also for datatypes, so version 2 of the library looks up what the left side is. It does not read imported ontologies,
+    so it finds no declaration, and raises the `ValueError`. Only the left side matters: the file opens if `:X` is
+    declared, and not if only `:Y` is.
 
-    Only the left side matters: the file opens if `:X` is declared, and not if only `:Y` is. OWL functional syntax is
-    not affected, because it names the kind of statement explicitly.
+    ## How it was resolved
+
+    The defect is in py-horned-owl, so OWL_DSL does not change the ontology to work around it. `owl_dsl.load_ontology`,
+    which every action uses, raises `PyHornedOWLImportClosureException` instead. Its message says how to avoid the error,
+    and includes the text of the original one. Other errors are raised unchanged. Version 3 of py-horned-owl opens these
+    files, so issue #22 (the upgrade) will remove the exception, and this test must then expect the file to open.
 
     ## What the test exercises
 
-    It runs `lint_ontology` on a Turtle file with that statement and no declaration of `:X` or `:Y`. It expects exit
-    status 0.
-
-    ## How the failure appears
-
-    You will not see the `ValueError` as the failure. The test runs the command through Click's `CliRunner`, a helper
-    that catches any error from the command and keeps it in `result.exception`. The test then fails at its last line,
-    with an `AssertionError` whose message contains the text of the `ValueError`:
-    `Unknown entity in equivalent class statement`. That text names the statement that could not be read, which is how
-    you know that `:X` is the problem.
-
-    ## How to fix
-
-    The defect is in how py-horned-owl reads the file. The fix belongs in OWL_DSL, where files are opened. When a file
-    is refused for this reason, open the same content with the missing declarations added:
-
-    * Catch only this error, and raise any other again. Otherwise, a file that is really broken will be reported
-      wrongly.
-    * rdflib can read the file. Declare both sides of each `owl:equivalentClass` statement as `owl:Class`, if they are
-      addresses (`URIRef`) and not blank nodes.
-    * `open_ontology` accepts the text of an ontology as well as a path, so no temporary file is needed.
-    * `open_ontology` is called in seven places, six in `cli.py` and one in `reasoner.py`, and all need this. One
-      shared function is best. Issue #4 needs a change in the same places.
+    It runs `lint_ontology` on a Turtle file that imports another ontology and declares neither `:X` nor `:Y`. Click's
+    `CliRunner` catches the error of the command and keeps it in `result.exception`. The test expects the new exception
+    there, with the file and the undeclared class in its message, and the original error as its cause.
 
     ## Debugging
 
-    ### How to run it
-
-    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with
-    `--runxfail` under *Additional Arguments*, so that the `xfail` marker does not hide the failure. `pdb` cannot be
-    used inside `CliRunner`, because it captures the terminal. `tests/debug_cues/check_undeclared_equivalence.py`
-    checks the breakpoints below, and their main values, again. Rerun the test until it passes:
-
-        until uv run pytest 'tests/test_unhandled_input.py::test_actions_open_an_ontology_with_an_equivalence_between_undeclared_classes' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
-
-    ### Breakpoints
-
-    The line numbers are those of commit 89b6fdf. They move as you edit, so search for the code shown.
-
-    1. **The file is opened.** `src/owl_dsl/cli.py:418`, `main`, `onto = pyhornedowl.open_ontology(owl_url_or_path)`.
-       No condition. This line raises the error.
-       - `print(open(owl_url_or_path).read())` shows the file. `:X` and `:Y` occur only in the equivalence.
-       - `pyhornedowl.open_ontology(owl_url_or_path)` raises the `ValueError`. **This is the defect.** Evaluate the
-         call to see the error, because stepping over the line leaves `main` and goes into Click's code without showing
-         it. The value is the same after the fix, because the library has not changed.
-       - After the fix: this line calls the shared function instead, and does not raise.
-    2. **The failure is reported.** The last line of this test,
-       `assert result.exit_code == 0, str(result.exception)[:200]`. This line only shows the defect.
-       - `result.exception` is the `ValueError` from the first breakpoint now, and `None` after the fix.
-       - `result.exit_code` is `1` now, and `0` after the fix.
-    3. **The classes are listed.** `src/owl_dsl/cli.py:432`, `main`, `all_class_iris = set(onto.get_classes())`. Not
-       reached now.
-       - After the fix, `sorted(onto.get_classes())` holds the addresses of `A`, `X` and `Y`. If `Y` is missing, only
-         the left side was declared.
+    Fixed by `owl_dsl.load_ontology`, which raises `PyHornedOWLImportClosureException`.
 
     Replicating test:
     `tests/test_unhandled_input.py::test_actions_open_an_ontology_with_an_equivalence_between_undeclared_classes`
@@ -644,7 +603,11 @@ def test_actions_open_an_ontology_with_an_equivalence_between_undeclared_classes
     p = tmp_path / "undeclared.ttl"
     p.write_text(UNDECLARED)
     result = lint(p)
-    assert result.exit_code == 0, str(result.exception)[:200]
+    error = result.exception
+    assert isinstance(error, PyHornedOWLImportClosureException), repr(error)
+    assert str(p) in str(error)
+    assert "http://example.org/onto#X" in str(error)
+    assert isinstance(error.__cause__, ValueError)
 
 
 PREFIXED_OFN = """Prefix(:=<http://example.org/onto#>)
@@ -657,11 +620,6 @@ Declaration(ObjectProperty(:partOf))
 """
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AttributeError,
-    reason="list_ontologies calls get_prefixes(), which py-horned-owl does not have",
-)
 def test_list_ontologies_reports_counts_and_prefixes(tmp_path):
     """
     `list_ontologies` crashes on every ontology: `'PrefixMapping' object has no attribute 'get_prefixes'`

@@ -31,7 +31,7 @@ def test_match_object_sparql_expression():
     assert res == ""
 
 
-@patch("owl_dsl.cli.pyhornedowl.open_ontology")
+@patch("owl_dsl.pyhornedowl.open_ontology")
 def test_cli_find_classes(mock_open_onto):
     runner = CliRunner()
 
@@ -63,7 +63,7 @@ def test_cli_find_classes(mock_open_onto):
     assert "http://example.org/Person 'Person'" in result.output
 
 
-@patch("owl_dsl.cli.pyhornedowl.open_ontology")
+@patch("owl_dsl.pyhornedowl.open_ontology")
 @patch("owl_dsl.cli.CNLRenderer")
 @patch("owl_dsl.cli.resolve_definition_properties")
 def test_cli_render_class(mock_resolve, mock_renderer_cls, mock_open_onto):

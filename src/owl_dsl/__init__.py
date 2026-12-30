@@ -7,6 +7,7 @@ from functools import lru_cache
 from typing import Union
 import types
 import owlready2
+import pyhornedowl
 from owlready2 import (
     Restriction,
     owl,
@@ -229,3 +230,50 @@ def get_owl_class_label(owl_class: ThingClass) -> str | None:
     """Return the first string label for an OWL class, or None."""
     labels: IndividualValueList = owl_class.label
     return next((item for item in labels if isinstance(item, str)), None)
+
+
+class PyHornedOWLImportClosureException(Exception):
+    """
+    Raised when pyhornedowl complains about a class reference possibly because it didn't follow the import closure
+
+    For the archetypal example, ontology A can specify:
+
+    ```turtle
+    :X owl:equivalentClass :Y .
+    ```
+
+    Without adding an owl:Class type assertion to :X and :Y, because they are made in an imported
+    ontology
+    """
+
+    def __init__(self, owl_url_or_path, original_error):
+        """
+        :param owl_url_or_path: the ontology that could not be opened
+        :param original_error: the error from pyhornedowl, whose text names the class
+        """
+        self.message = (
+            f"Cannot open {owl_url_or_path}: it states an equivalence for a class that is "
+            f"not declared in the file itself. py-horned-owl 2 does not look for "
+            f"declarations in imported ontologies. Declare the class in this file as an "
+            f"owl:Class to avoid this error. The original error was: {original_error}"
+        )
+        super().__init__(self.message)
+
+
+def load_ontology(owl_url_or_path) -> pyhornedowl.PyIndexedOntology:
+    """
+    Load a pyhornedowl ontology using proper indexing
+
+    :param owl_url_or_path:
+    :return: pyhornedowl.PyIndexedOntology
+    """
+    try:
+        onto = pyhornedowl.open_ontology(
+            owl_url_or_path, index_strategy=pyhornedowl.IndexCreationStrategy.OnLoad
+        )
+    except ValueError as e:
+        if "Unknown entity in equivalent class statement" in e.args[0]:
+            raise PyHornedOWLImportClosureException(owl_url_or_path, e) from e
+        else:
+            raise e
+    return onto

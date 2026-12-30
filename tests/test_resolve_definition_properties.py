@@ -170,7 +170,7 @@ class TestBackwardsCompatibility:
 class TestFindPropertiesWithoutConfigurationFile:
     """find_properties must no longer require --configuration-file."""
 
-    @patch("owl_dsl.cli.pyhornedowl.open_ontology")
+    @patch("owl_dsl.pyhornedowl.open_ontology")
     @patch("owl_dsl.cli.CNLRenderer")
     def test_find_properties_ontology_only(
         self, mock_renderer_cls, mock_open_onto, tmp_path

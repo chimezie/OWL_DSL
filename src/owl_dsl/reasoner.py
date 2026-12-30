@@ -24,7 +24,7 @@ from pyhornedowl.model import (
     ObjectProperty,
 )
 from rdflib import OWL
-
+from owl_dsl import load_ontology
 from owl_dsl.cli import (
     run_subprocess,
     summarize_owl_class,
@@ -279,7 +279,7 @@ def get_owlready2_ontology(
             default_world.save()
     else:
         ontology = default_world.ontologies[ontology_uri]
-    pho_onto = pyhornedowl.open_ontology(owl_url_or_path)
+    pho_onto = load_ontology(owl_url_or_path)
     pho_onto.prefix_mapping.add_prefix("", ontology_uri)
     handler = CNLRenderer(
         pho_onto, ontology_uri, verbose=verbose, lowercase_labels=not exact_class_labels
