@@ -132,7 +132,14 @@ The agent diagnoses the failure, then gives the developer, in its reply, everyth
 Every `xfail` replicating test carries a `## Debugging` section in its docstring, after `## How to fix` and before the
 `Replicating test:` line. It lets a developer step through the failure in the PyDev debugger (PyCharm) and know when the
 fix is complete. Write it as follows.
-
+- **Write for a developer who has not read the code.** Before any breakpoint, explain in full sentences what a user sees,
+  and provide sufficient background context needed to understand the line at fault. Define each library, class and term when it first appears. 
+- **Say how the test reports the failure.** Name the exception or assertion that the developer will see, and where. If
+  something catches the original error, say so, but the explanation of the exception should serve as further, informative context 
+- **Explain every value.** For each expression at a breakpoint that is relevant to the underlying issue (or its resolution) provide its current value, what it should be after fix, and what it
+  tells the developer about the defect.
+- **Keep the defect and the fix apart.** Say whether a line of code causes the problem, shows it, or is where the fix belongs.
+- **Describe the fix by its behaviour.** Say what it must achieve, where it belongs and why, without giving finished code.
 - **How to run it.** Give the pytest node ID and say whether the failure happens in the test process or in a subprocess
   (for example a `fuxi.cli.*` command run through `subprocess`).
     - In-process: debug the pytest configuration for that node ID, with `--runxfail` under *Additional Arguments*, so
@@ -156,6 +163,7 @@ fix is complete. Write it as follows.
   with absolute paths in `b <path>:<line>, <condition>`, and print the documented expressions. Record the values it
   prints, not the values you expect. Keep that check as a script in `tests/debug_cues/` (one per issue, for example
   `check_s3.py`), so the cues can be re-verified after the code moves.
+- These scripts are local debugging aids: git ignores the folder, so never commit them, and do not mention them in docstrings or issues.
 - **Name the commit** that the line numbers and values were recorded on. Run Black before recording them. After each
   merge, rerun the cue scripts and correct the cues of the issues that are still open.
 - **Verify the "after" values too.** Apply a trial fix in a scratch copy, never in the repository, and run every

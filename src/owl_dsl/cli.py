@@ -17,38 +17,10 @@ import sys
 from subprocess import CompletedProcess
 from click import Choice
 from typing import List
+from owl_dsl import load_ontology
 
-import pyhornedowl
 from pyhornedowl.model import (
-    Class,
-    ObjectIntersectionOf,
-    ObjectUnionOf,
-    ObjectSomeValuesFrom,
-    ObjectAllValuesFrom,
-    ObjectHasValue,
-    ObjectHasSelf,
-    ObjectMinCardinality,
-    ObjectMaxCardinality,
-    ObjectExactCardinality,
-    DataSomeValuesFrom,
-    DataAllValuesFrom,
-    DataHasValue,
-    DataMinCardinality,
-    DataMaxCardinality,
-    DataExactCardinality,
-    ObjectComplementOf,
-    InverseObjectProperty,
-    ObjectProperty,
-    DataProperty,
-    AnnotationProperty,
-    ObjectOneOf,
-    DatatypeRestriction,
-    NamedIndividual,
-    AnonymousIndividual,
-    Datatype,
     SubClassOf,
-    EquivalentClasses,
-    AnnotationAssertion,
 )
 from rdflib import URIRef, Literal, Namespace, Graph
 
@@ -63,7 +35,7 @@ from owl_dsl.annotations import (
     resolve_definition_properties,
     setup_configuration_from_yaml,
 )
-from owl_dsl.renderer import CNLRenderer, RDFS_LABEL, SKOS_PREFLABEL, _get_local_name
+from owl_dsl.renderer import CNLRenderer, RDFS_LABEL, _get_local_name
 
 DC_TITLE_URI = "http://purl.org/dc/elements/1.1/title"
 DC_DESCRIPTION_URI = "http://purl.org/dc/elements/1.1/description"
@@ -263,7 +235,7 @@ def main(
     owl_url_or_path,
 ):
     if action == "find_classes":
-        onto = pyhornedowl.open_ontology(owl_url_or_path)
+        onto = load_ontology(owl_url_or_path)
         print("Loaded ontology")
         for class_iri in sorted(onto.get_classes()):
             labels = onto.get_annotations(class_iri, RDFS_LABEL)
@@ -276,7 +248,7 @@ def main(
                         print(f"{class_iri} '{label}'")
 
     elif action == "render_class":
-        onto = pyhornedowl.open_ontology(owl_url_or_path)
+        onto = load_ontology(owl_url_or_path)
         print("Loaded ontology")
         handler = CNLRenderer(
             onto,
@@ -311,7 +283,7 @@ def main(
             )
 
     elif action == "find_properties":
-        onto = pyhornedowl.open_ontology(owl_url_or_path)
+        onto = load_ontology(owl_url_or_path)
         print("Loaded ontology")
         handler = CNLRenderer(
             onto,
@@ -390,7 +362,7 @@ def main(
             print("No ontology URL or path provided. Exiting.")
             return
         print(f"Loading ontology from {owl_url_or_path}.")
-        onto = pyhornedowl.open_ontology(owl_url_or_path)
+        onto = load_ontology(owl_url_or_path)
         onto.prefix_mapping.add_prefix("", ontology_uri)
         print(f"Loaded {owl_url_or_path} as {ontology_uri}")
     elif action == "destroy_sqlite":
@@ -400,12 +372,12 @@ def main(
         os.remove(sqlite_file)
         print(f"Deleted {sqlite_file}")
     elif action == "list_ontologies":
-        onto = pyhornedowl.open_ontology(owl_url_or_path)
+        onto = load_ontology(owl_url_or_path)
         num_classes = len(onto.get_classes())
         num_obj_props = len(onto.get_object_properties())
         num_data_props = len(onto.get_data_properties())
         prefixes = {}
-        for p, ns in onto.prefix_mapping.get_prefixes().items():
+        for p, ns in list(onto.prefix_mapping):
             prefixes[p] = ns
         print(f"Ontology: {owl_url_or_path}")
         print(f"  Classes: {num_classes}")
@@ -415,7 +387,7 @@ def main(
             print(f"  Prefix '{p}': {ns}")
     elif action == "lint_ontology":
         OWL_DSL = Namespace("http://purl.org/ontology-dsl#")
-        onto = pyhornedowl.open_ontology(owl_url_or_path)
+        onto = load_ontology(owl_url_or_path)
         handler = CNLRenderer(
             onto,
             ontology_namespace_baseuri,

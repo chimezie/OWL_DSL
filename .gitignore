@@ -70,3 +70,5 @@ scrap.py
 issues/
 plans/
 examples/
+# Debugging aids, local only
+/tests/debug_cues/

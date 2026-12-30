@@ -84,6 +84,42 @@ def test_control_a_property_only_conjunction_renders_as_a_conditional():
     reason="N3Builtin has no .arg; rule_renderer reads condition.arg",
 )
 def test_a_math_builtin_in_the_body_is_rendered():
+    """
+    A comparison between the values of two properties is worded
+
+    **Issue:** #8
+
+    ## What is wrong, and why
+
+    The rule compares two days, `?d math:notLessThan ?s`. FuXi, the library that reads the rule, gives such a
+    comparison (a *built-in*) as an `N3Builtin`. `render_rule_component` has no branch for it and returns `None`, and
+    joining `None` with the texts of the other conditions raises `TypeError`.
+    `test_builtin_with_variable_arguments_renders` in `tests/test_unhandled_input.py` explains this defect in full.
+
+    ## What the test exercises
+
+    It renders a rule from a home health rule set, with other properties than the test above. It also checks the
+    wording: the sentence must begin with "If", name both variables, and contain "not less than", "at least" or the
+    name of the operator.
+
+    ## How to fix
+
+    The new branch for `N3Builtin` corrects this too. If this test alone still fails, look at the words that you chose.
+
+    ## Debugging
+
+    ### How to run it
+
+    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with
+    `--runxfail` under *Additional Arguments*, so that the `xfail` marker does not hide the failure. Rerun the test
+    until it passes:
+
+        until uv run pytest 'tests/test_rule_renderer_n3_gaps.py::test_a_math_builtin_in_the_body_is_rendered' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
+
+    Use the breakpoints of `test_builtin_with_variable_arguments_renders`. The variables are `d` and `s` here.
+
+    Replicating test: `tests/test_rule_renderer_n3_gaps.py::test_a_math_builtin_in_the_body_is_rendered`
+    """
     sentence = render(
         "{ ?v :day ?d . ?p :start ?s . ?d math:notLessThan ?s } => { ?v :partOf ?p } ."
     )
@@ -100,6 +136,44 @@ def test_a_math_builtin_in_the_body_is_rendered():
     reason="several class memberships in a body render as repeated 'Every <class>' fragments",
 )
 def test_a_body_with_class_memberships_and_properties_is_a_conditional():
+    """
+    A body with two class memberships and three properties is worded as "If ..., then ..."
+
+    **Issue:** #8
+
+    ## What is wrong, and why
+
+    The rule speaks of a visit and a payment period. Each *class membership* in its body, such as `?v a :Visit`, is
+    worded "Every visit", which is right only if it is the whole body. Because the text then begins with "Every", the
+    sentence also loses its "If ..., then ...". `test_conjunctive_body_with_class_membership_atom` in
+    `tests/test_unhandled_input.py` explains this defect in full.
+
+    ## What the test exercises
+
+    It renders a rule from a home health rule set, with five conditions. The sentence must begin with "If", must not
+    contain "Every", and must end with the conclusion. It fails with an `AssertionError` that shows the sentence.
+
+    ## How to fix
+
+    The fix for the smaller test corrects this too. If this test alone still fails, look for a class membership that is
+    worded in another place than the first one.
+
+    ## Debugging
+
+    ### How to run it
+
+    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with
+    `--runxfail` under *Additional Arguments*, so that the `xfail` marker does not hide the failure. Rerun the test
+    until it passes:
+
+        until uv run pytest 'tests/test_rule_renderer_n3_gaps.py::test_a_body_with_class_memberships_and_properties_is_a_conditional' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
+
+    Use the breakpoints of `test_conjunctive_body_with_class_membership_atom`. The first one stops twice here, with
+    `class_label` as `'visit'` and then `'payment period'`.
+
+    Replicating test:
+    `tests/test_rule_renderer_n3_gaps.py::test_a_body_with_class_memberships_and_properties_is_a_conditional`
+    """
     sentence = render(
         "{ ?v a :Visit . ?v :partOf ?a . ?p a :Period . ?p :partOf ?c . ?c :partOf ?a } => { ?v :partOf ?p } ."
     )
