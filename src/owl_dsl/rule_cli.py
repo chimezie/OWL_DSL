@@ -170,7 +170,7 @@ def main(
     # --- Configure renderer (ontology annotations win, YAML file as fallback) ---
     renderer = RuleRenderer(ontology, ontology_namespace_baseuri, verbose=verbose)
     resolve_definition_properties(
-        renderer, ontology, owl_url_or_path, configuration_file, verbose
+        renderer, renderer.ontology, configuration_file, verbose
     )
 
     # --- Render rules ---

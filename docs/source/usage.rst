@@ -46,7 +46,7 @@ While annotations are the preferred method, you can also use a YAML configuratio
 from owl_dsl.annotations import resolve_definition_properties
 
 # Load external overrides from a YAML file
-definition_properties, _ = resolve_definition_properties(handler, None, None, "path/to/config.yaml")
+definition_properties = resolve_definition_properties(handler, None, "path/to/config.yaml")
 
 Command Line Interface
 ----------------------

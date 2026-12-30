@@ -77,7 +77,7 @@ def test_cli_render_class(mock_resolve, mock_renderer_cls, mock_open_onto):
     mock_renderer._entity_label.return_value = "Person"
 
     IAO_0000115 = "http://purl.obolibrary.org/obo/IAO_0000115"
-    mock_resolve.return_value = ([IAO_0000115], None)
+    mock_resolve.return_value = [IAO_0000115]
 
     def mock_get_annotations(iri, prop):
         if prop == IAO_0000115:

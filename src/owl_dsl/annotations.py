@@ -1,20 +1,34 @@
 """Annotation loading utilities for OWL_DSL.
 
-Reads OWL annotation properties from an rdflib Graph to configure
-CNL rendering settings such as property phrasing templates, class
-inferences to ignore, expert definition properties, and reflexive
-role customizations.
+Configures how a renderer words things: the phrases of properties, the
+class inferences to ignore, the expert definition properties, and the
+phrases of reflexive roles.
+
+The settings come from a YAML file, from the ``OWL_DSL_*`` annotations in
+the ontology, or from both. ``resolve_definition_properties`` is the entry
+point for the commands. It reads the annotations from the ontology that
+py-horned-owl already holds in memory, so it works for every file format.
+
+``configure_cnl_from_annotations`` is separate. It is for callers that build
+the annotations themselves, as an rdflib Graph.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-
 import yaml
 from yaml import CLoader as Loader
-from rdflib import BNode, Graph, Literal, RDF, URIRef, Namespace, RDFS
+from pyhornedowl import PyIndexedOntology
+from pyhornedowl.model import (
+    IRI,
+    AnnotationAssertion,
+    AnonymousIndividual,
+    OntologyAnnotation,
+)
+from rdflib import Graph, Literal, RDF, URIRef, RDFS
 from rdflib.namespace import OWL, Namespace
 from rdflib.term import Identifier
+
+from owl_dsl import RDFCollectionAnnotationDeprecated
 
 BASE_IRI = "http://purl.org/ontology-dsl#"
 OBO = Namespace("http://purl.obolibrary.org/obo/")
@@ -27,7 +41,7 @@ OWL_DSL_000003 = (
 )  # phrase using the predicate to request a definition of the term
 OWL_DSL_000004 = (
     OWL_DSL.OWL_DSL_000004
-)  # class inferences to ignore (an RDF collection)
+)  # class inferences to ignore (repeated for each class)
 OWL_DSL_000005 = OWL_DSL.OWL_DSL_000005  # expert definition properties
 OWL_DSL_000006 = OWL_DSL.OWL_DSL_000006  # standard role restriction is phrasing
 OWL_DSL_000007 = OWL_DSL.OWL_DSL_000007  # reflexive roles
@@ -35,141 +49,16 @@ OWL_DSL_000007 = OWL_DSL.OWL_DSL_000007  # reflexive roles
 DEFAULT_EXPERT_DEFINITION_PROPERTIES = ["http://purl.obolibrary.org/obo/IAO_0000115"]
 RDFS_LABEL = "http://www.w3.org/2000/01/rdf-schema#label"
 
-
-def _iter_rdf_list(graph: Graph, head: URIRef | BNode) -> Iterable[URIRef | Literal]:
-    """Iterate over an RDF list (linked list of rdf:first/rdf:rest)."""
-    current = head
-    while current and current != RDF.nil:
-        first = graph.value(current, RDF.first)
-        if first is not None:
-            yield first
-        current = graph.value(current, RDF.rest)
+# The annotations of the ontology itself, and those of its properties. They are strings, as py-horned-owl gives them.
+SETTINGS = frozenset(map(str, (OWL_DSL_000004, OWL_DSL_000005, OWL_DSL_000006)))
+TEMPLATES = frozenset(map(str, (OWL_DSL_000001, OWL_DSL_000002, OWL_DSL_000003)))
+PHRASES = TEMPLATES | {str(OWL_DSL_000007)}
 
 
-def _expand_objects(graph: Graph, obj: URIRef | BNode | Literal) -> list[str]:
-    """Expand an RDF object into a list of string values, handling RDF lists."""
-    if isinstance(obj, (URIRef, Literal)):
-        return [str(obj)]
-    if isinstance(obj, BNode) and graph.value(obj, RDF.first) is not None:
-        return [str(item) for item in _iter_rdf_list(graph, obj)]
-    return []
-
-
-def _objects_as_strings(
-    graph: Graph, subject: URIRef | BNode, predicate: URIRef
-) -> list[str]:
-    """Retrieve all string representations of objects for a given subject-predicate pair."""
-    values: list[str] = []
-    for obj in graph.objects(subject, predicate):
-        values.extend(_expand_objects(graph, obj))
-    return values
-
-
-def _first_literal(graph: Graph, subject: URIRef, predicate: URIRef) -> str | None:
-    """Return the first literal value for a given subject-predicate pair, or None."""
-    for obj in graph.objects(subject, predicate):
-        if isinstance(obj, Literal):
-            return str(obj)
-    return None
-
-
-def _get_ontology_subject(graph: Graph) -> URIRef | BNode | None:
-    """Return the subject node that is an owl:Ontology, or None."""
-    for subj in graph.subjects(RDF.type, OWL.Ontology):
-        return subj
-    return None
-
-
-def load_global_annotations(graph: Graph) -> dict[str, object]:
-    """Load global ontology-level annotations from the ontology header.
-
-    Returns a dict with class_inference_to_ignore, expert_definition_properties,
-    expert_definition_properties_present, and standard_role_restriction_is_phrasing.
-    """
-    ontology_subject = _get_ontology_subject(graph)
-    if ontology_subject is None:
-        return {
-            "class_inference_to_ignore": [],
-            "expert_definition_properties": DEFAULT_EXPERT_DEFINITION_PROPERTIES,
-            "expert_definition_properties_present": False,
-            "standard_role_restriction_is_phrasing": [],
-        }
-
-    class_inference_to_ignore = _objects_as_strings(
-        graph, ontology_subject, OWL_DSL_000004
-    )
-
-    expert_definition_properties = _objects_as_strings(
-        graph, ontology_subject, OWL_DSL_000005
-    )
-    expert_definition_properties_present = bool(expert_definition_properties)
-    if not expert_definition_properties:
-        expert_definition_properties = DEFAULT_EXPERT_DEFINITION_PROPERTIES
-
-    standard_role_restriction_is_phrasing = _objects_as_strings(
-        graph, ontology_subject, OWL_DSL_000006
-    )
-
-    return {
-        "class_inference_to_ignore": class_inference_to_ignore,
-        "expert_definition_properties": expert_definition_properties,
-        "expert_definition_properties_present": expert_definition_properties_present,
-        "standard_role_restriction_is_phrasing": standard_role_restriction_is_phrasing,
-    }
-
-
-def load_property_annotations(
-    graph: Graph,
-) -> tuple[dict[str, tuple[str | None, str | None, str | None]], dict[str, str]]:
-    """Load property-level CNL annotation templates from the graph.
-
-    Returns a tuple of (template_map, reflexive_map) where template_map
-    maps property IRIs to (singular, plural, prompt) phrase templates and
-    reflexive_map maps property IRIs to reflexive phrasing.
-    """
-    properties: set[URIRef] = set()
-
-    bindings = f"PREFIX owl_dsl: <{OWL_DSL}>\nBASE {OWL_DSL}\n"
-
-    for predicate in (
-        OWL_DSL.OWL_DSL_000001,
-        OWL_DSL.OWL_DSL_000002,
-        OWL_DSL.OWL_DSL_000003,
-        OWL_DSL.OWL_DSL_000007,
-    ):
-        for subj in graph.subjects(predicate=predicate):
-            if isinstance(subj, URIRef):
-                properties.add(subj)
-
-    template_map: dict[str, tuple[str | None, str | None, str | None]] = {}
-    reflexive_map: dict[str, str] = {}
-
-    template_predicates = [
-        OWL_DSL.OWL_DSL_000001,
-        OWL_DSL.OWL_DSL_000002,
-        OWL_DSL.OWL_DSL_000003,
-    ]
-    QUERY = (
-        f"SELECT ?owl_class ?pred ?template {{ ?owl_class ?pred ?template "
-        f"FILTER({' || '.join([f'?pred = <{p}>' for p in template_predicates])}) }}"
-    )
-    for prop_iri, prop, template in graph.query(QUERY):
-        singular = _first_literal(graph, prop_iri, OWL_DSL.OWL_DSL_000001)
-        plural = _first_literal(graph, prop_iri, OWL_DSL.OWL_DSL_000002)
-        prompt = _first_literal(graph, prop_iri, OWL_DSL.OWL_DSL_000003)
-        if singular or plural or prompt:
-            template_map[str(prop_iri)] = (singular, plural, prompt)
-
-        reflexive_phrase = _first_literal(graph, prop_iri, OWL_DSL.OWL_DSL_000007)
-        if reflexive_phrase:
-            reflexive_map[str(prop_iri)] = reflexive_phrase
-
-    # for owl_class in graph.query(
-    #     f"{bindings}SELECT ?owl_class {{ ?owl_class OWL_DSL_000006 true }}"
-    # ):
-    #     pass
-    #
-    return template_map, reflexive_map
+def _is_phrasing(label: str) -> tuple[str, str, str]:
+    """Return the singular, plural and prompt phrases of a property that is worded as "is <label> ..."."""
+    phrase = f"is {label} " + "{}"
+    return phrase, phrase, "What is {}" + f" {label}?"
 
 
 def get_annotation_value(
@@ -258,72 +147,105 @@ def configure_cnl_from_annotations(handler, graph: Graph) -> None:
         handler.reflexive_property_customizations[object_property] = str(template)
 
 
-def apply_annotations_to_handler(handler, graph: Graph) -> tuple[list[str], bool]:
-    """Apply all ontology annotations to a CNLRenderer handler.
+def _collect_dsl_annotations(
+    ontology: PyIndexedOntology,
+) -> tuple[dict[str, list[str]], dict[str, dict[str, list[str]]]]:
+    """Collect the ``OWL_DSL_*`` annotations of an ontology in one pass over its components.
 
-    Combines global and property-level annotations. Returns
-    (expert_definition_properties, expert_definition_properties_present).
+    Values are sorted, because py-horned-owl returns the components in a different order on each run. Without this, the
+    output could differ between two runs on the same file.
+
+    Args:
+        ontology: The ontology to read.
+
+    Returns:
+        A tuple of (settings, phrases). ``settings`` maps an annotation property to its values on the ontology itself.
+        ``phrases`` maps the IRI of each annotated entity to its own annotations, from annotation property to values.
+
+    Raises:
+        RDFCollectionAnnotationDeprecated: If a setting is given as an RDF collection.
     """
-    global_config = load_global_annotations(graph)
-    template_map, reflexive_map = load_property_annotations(graph)
+    settings: dict[str, list[str]] = {}
+    phrases: dict[str, dict[str, list[str]]] = {}
+    for annotated_component in ontology.get_components():
+        match annotated_component.component:
+            case OntologyAnnotation(annotation):  # on the ontology itself
+                predicate = str(annotation.ap.first)
+                if predicate not in SETTINGS:
+                    continue
+                value = annotation.av
+                # A collection arrives as a blank node without its members, and an empty one as rdf:nil
+                if isinstance(value, AnonymousIndividual) or str(value) == str(RDF.nil):
+                    raise RDFCollectionAnnotationDeprecated(predicate)
+                text = str(value) if isinstance(value, IRI) else value.literal
+                settings.setdefault(predicate, []).append(text)
+            case AnnotationAssertion(subject, annotation):  # on a class or property
+                predicate = str(annotation.ap.first)
+                # Phrases are always text, so an address or a blank node is not one
+                if predicate in PHRASES and not isinstance(
+                    annotation.av, (IRI, AnonymousIndividual)
+                ):
+                    phrases.setdefault(str(subject), {}).setdefault(
+                        predicate, []
+                    ).append(annotation.av.literal)
+    for values in (settings, *phrases.values()):
+        for texts in values.values():
+            texts.sort()
+    return settings, phrases
 
-    if global_config["class_inference_to_ignore"]:
+
+def apply_annotations_to_handler(handler, ontology: PyIndexedOntology) -> list[str]:
+    """Apply the ``OWL_DSL_*`` annotations of an ontology to a renderer.
+
+    Args:
+        handler: The renderer to configure. What it already holds (from a YAML file, for example) is kept, unless the
+            ontology says otherwise.
+        ontology: The ontology to read the annotations from.
+
+    Returns:
+        The expert definition properties that the ontology declares (``OWL_DSL_000005``), in alphabetical order. The list
+        is empty if it declares none.
+
+    Raises:
+        RDFCollectionAnnotationDeprecated: If a setting is given as an RDF collection.
+    """
+    settings, phrases = _collect_dsl_annotations(ontology)
+    phrasing = handler.relevant_role_restriction_cnl_phrasing
+
+    # OWL_DSL_000004: class inferences to ignore, added to those already known, without duplicates
+    if ignored := settings.get(str(OWL_DSL_000004)):
         handler.class_inference_to_ignore = list(
-            dict.fromkeys(
-                [
-                    *handler.class_inference_to_ignore,
-                    *global_config["class_inference_to_ignore"],
-                ]
-            )
+            dict.fromkeys([*handler.class_inference_to_ignore, *ignored])
         )
 
-    for prop_iri in global_config["standard_role_restriction_is_phrasing"]:
-        if prop_iri in template_map:
+    # OWL_DSL_000006: properties worded as "is <label> ...", unless they have a phrase of their own
+    for prop_iri in settings.get(str(OWL_DSL_000006), []):
+        if TEMPLATES.isdisjoint(phrases.get(prop_iri, {})):
+            if labels := ontology.get_annotations(prop_iri, RDFS_LABEL):
+                phrasing[URIRef(prop_iri)] = _is_phrasing(labels[0])
+
+    for entity_iri, own_phrases in phrases.items():
+        if TEMPLATES.isdisjoint(own_phrases):
             continue
-        prop_obj = handler.ontology.search(iri=prop_iri)
-        if prop_obj and prop_obj[0].label:
-            props = [label for label in prop_obj[0].label if isinstance(label, str)]
-            prop_label = props[0] if props else "(no label)"
-            handler.relevant_role_restriction_cnl_phrasing[URIRef(prop_iri)] = (
-                f"is {prop_label} " + "{}",
-            ) * 2 + ("What is {}" + f" {prop_label}?",)
+        key = URIRef(entity_iri)
 
-    for prop_iri, (singular, plural, prompt) in template_map.items():
-        if not singular or not plural or not prompt:
-            existing = handler.relevant_role_restriction_cnl_phrasing.get(
-                URIRef(prop_iri)
+        # OWL_DSL_000001 to 000003: a missing phrase is filled from what the renderer already holds. The renderer needs
+        # all three, so an incomplete set is not stored.
+        known = phrasing.get(key) or (None, None, None)
+        templates = tuple(
+            own_phrases.get(str(predicate), [None])[0] or fallback
+            for predicate, fallback in zip(
+                (OWL_DSL_000001, OWL_DSL_000002, OWL_DSL_000003), known
             )
-            if existing:
-                singular = singular or existing[0]
-                plural = plural or existing[1]
-                prompt = prompt or existing[2]
-        if singular and plural and prompt:
-            handler.relevant_role_restriction_cnl_phrasing[URIRef(prop_iri)] = (
-                singular,
-                plural,
-                prompt,
-            )
+        )
+        if all(templates):
+            phrasing[key] = templates
 
-    for prop_iri, phrase in reflexive_map.items():
-        handler.reflexive_property_customizations[URIRef(prop_iri)] = phrase
+        # OWL_DSL_000007: a reflexive phrase counts only beside at least one of the three phrases above
+        if reflexive := own_phrases.get(str(OWL_DSL_000007)):
+            handler.reflexive_property_customizations[key] = reflexive[0]
 
-    return (
-        global_config["expert_definition_properties"],
-        global_config["expert_definition_properties_present"],
-    )
-
-
-def load_annotations_graph(
-    ontology, owl_url_or_path: str | None = None
-) -> Graph | None:
-    """Load an rdflib Graph from an ontology, either via its world or from a file."""
-    graph = None
-    if hasattr(ontology, "world") and hasattr(ontology.world, "as_rdflib_graph"):
-        graph = ontology.world.as_rdflib_graph()
-    elif owl_url_or_path:
-        graph = Graph()
-        graph.parse(owl_url_or_path)
-    return graph
+    return settings.get(str(OWL_DSL_000005), [])
 
 
 def setup_configuration_from_yaml(
@@ -379,48 +301,35 @@ def setup_configuration_from_yaml(
 
 def resolve_definition_properties(
     handler,
-    ontology,
-    owl_url_or_path: str | None = None,
+    ontology: PyIndexedOntology | None,
     configuration_file: str | None = None,
     verbose: bool = False,
-) -> tuple[list[str], Graph | None]:
-    """Configure a renderer from file and/or ontology-embedded annotations.
+) -> list[str]:
+    """Configure a renderer from a YAML file and from the annotations in an ontology.
 
-    This is the single shared entry point for CNL configuration. Ontology-
-    embedded ``OWL_DSL_*`` annotations take precedence: when the annotation
-    graph declares expert definition properties (``OWL_DSL_000005``), those
-    win; when it does not, the YAML file's definition properties are kept
-    (or the annotation defaults when no file was given).
-
-    In all cases both sources are applied to ``handler`` (YAML first, then
-    annotations), so phrasing templates, ignore lists, and reflexive roles
-    accumulate from both.
+    This is the single shared entry point for CNL configuration. The YAML file is applied first, and then the ontology's
+    ``OWL_DSL_*`` annotations, so phrases, ignored classes and reflexive roles accumulate from both. The ontology takes
+    precedence where both say something.
 
     Args:
         handler: The renderer instance to configure.
-        ontology: The loaded ontology (py-horned-owl ``PyIndexedOntology`` or
-            owlready2 ``Ontology``). May be ``None`` when only
-            ``owl_url_or_path`` is available.
-        owl_url_or_path: Path or URL of the OWL file, used to parse the
-            annotation graph when the ontology object exposes no rdflib world.
-        configuration_file: Optional path to a YAML configuration file used
-            as fallback (or supplement) to ontology annotations.
+        ontology: The ontology whose annotations are applied, or ``None`` to use only the YAML file.
+        configuration_file: Optional path to a YAML configuration file.
         verbose: If True, prints warnings for missing labels.
 
     Returns:
-        A tuple of (definition properties, annotation graph or None).
+        The expert definition properties: those that the ontology declares, or else those of the YAML file, or else
+        ``DEFAULT_EXPERT_DEFINITION_PROPERTIES``.
+
+    Raises:
+        RDFCollectionAnnotationDeprecated: If the ontology gives a setting as an RDF collection.
     """
-    definition_properties: list[str] = []
-    if configuration_file:
-        definition_properties = setup_configuration_from_yaml(
-            handler, configuration_file, verbose
-        )
-    annotation_graph = load_annotations_graph(ontology, owl_url_or_path)
-    if annotation_graph is not None:
-        (
-            annotation_definition_properties,
-            annotation_definitions_present,
-        ) = apply_annotations_to_handler(handler, annotation_graph)
-        if annotation_definitions_present or not definition_properties:
-            definition_properties = annotation_definition_properties
-    return definition_properties, annotation_graph
+    from_yaml = (
+        setup_configuration_from_yaml(handler, configuration_file, verbose)
+        if configuration_file
+        else []
+    )
+    from_ontology = (
+        apply_annotations_to_handler(handler, ontology) if ontology is not None else []
+    )
+    return from_ontology or from_yaml or list(DEFAULT_EXPERT_DEFINITION_PROPERTIES)

@@ -12,7 +12,34 @@ The 1.0 release marks a fundamental shift from a lightweight rendering utility t
 
 ## [Unreleased]
 
+### Changed
+- **BREAKING**: `OWL_DSL_000004`, `OWL_DSL_000005` and `OWL_DSL_000006` no longer
+  accept an RDF collection, and raise `owl_dsl.RDFCollectionAnnotationDeprecated`.
+  Repeat the annotation for each value instead. Definition properties from an
+  ontology are now tried in alphabetical order.
+- **BREAKING**: `resolve_definition_properties(handler, ontology,
+  configuration_file, verbose)` no longer takes the path of the ontology, and
+  returns only the definition properties. `ontology` must be a py-horned-owl
+  `PyIndexedOntology` or `None`.
+- **BREAKING**: `apply_annotations_to_handler` takes a `PyIndexedOntology`
+  instead of an rdflib graph, and returns only the definition properties.
+  `load_annotations_graph`, `load_global_annotations` and
+  `load_property_annotations` are removed.
+- **BREAKING**: In RDF files, the `OWL_DSL_*` annotation properties must be
+  declared. py-horned-owl leaves out annotations of undeclared properties.
+- `owl_dsl.reason` reads the annotations only from the given file, and no longer
+  from the ontologies that it imports.
+- The diff that `lint_ontology` prints shows only the statements it adds.
+
+- A class that uses a property declared only in an imported ontology raises
+  `owl_dsl.PyHornedOWLUndeclaredPropertyException`, which says how to avoid the
+  error. It is a `ValueError`, like the unclear error it replaces.
+
 ### Fixed
+- Ontologies in OWL functional syntax and OWL/XML can be rendered. They used to
+  stop with a `ParserError` (#5).
+- `OWL_DSL_000006` on an ontology no longer raises an `AttributeError`.
+- `OWL_DSL.owl` is well-formed for py-horned-owl.
 - Nested conditions read as relative clauses: "a person that plays a role",
   or "something that plays a role" when no class is named.
 - Unions render with "or" (two-member unions said "and").

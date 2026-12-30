@@ -121,8 +121,9 @@ and custom phrasing for specific properties.
 
 Configuration is resolved by a single helper, `owl_dsl.annotations.resolve_definition_properties`.
 
-It takes an instance of `CNLRenderer`, an optional loaded ontology (py-horned-owl ``PyIndexedOntology`` or owlready2 ``Ontology``), a Path or URL of the OWL file, 
-an optional path to a YAML configuration file, and a verbose keyword argument.
+It takes an instance of `CNLRenderer`, a loaded ontology (a py-horned-owl `PyIndexedOntology`, or `None` to use only a YAML file),
+an optional path to a YAML configuration file, and a verbose keyword argument. It returns the list of definition properties.
+The annotations are read from the ontology in memory, so they work in every format that py-horned-owl reads.
 
 It applies an optional YAML file first, then ontology-embedded annotations. **Annotations take precedence**:
 when the ontology declares expert definition properties (`OWL_DSL_000005`), those win; otherwise the
@@ -143,10 +144,29 @@ The annotation properties are defined in the namespace
 | `OWL_DSL_000001` | Singular predicate string template (e.g., `"has {} as their means of locomotion"`) |
 | `OWL_DSL_000002` | Plural predicate string template |
 | `OWL_DSL_000003` | Prompt phrase using the predicate to request a definition |
-| `OWL_DSL_000004` | Class inferences to ignore (an RDF collection of class IRIs) |
+| `OWL_DSL_000004` | Class inferences to ignore (class IRIs or labels) |
 | `OWL_DSL_000005` | Expert definition properties (e.g., `IAO_0000115`) |
 | `OWL_DSL_000006` | Standard role restriction "is phrasing" — marks properties whose CNL template is derived as `"is <label> {}"` |
 | `OWL_DSL_000007` | Reflexive roles — custom phrasing for reflexive property restrictions |
+
+`OWL_DSL_000004`, `OWL_DSL_000005` and `OWL_DSL_000006` annotate the ontology itself. To give one of them several values, repeat it:
+
+```turtle
+<http://example.org/onto> a owl:Ontology ;
+    owl_dsl:OWL_DSL_000005 :definition , :otherDefinition .
+```
+
+RDF collections, such as `owl_dsl:OWL_DSL_000005 ( :definition :otherDefinition )`, are no longer supported, and raise
+`owl_dsl.RDFCollectionAnnotationDeprecated`. Repeated annotations have no order, so definition properties are tried in alphabetical
+order. If the order matters, use `tooling.expert_definition_properties` in a YAML file instead.
+
+In an RDF file, also declare every `OWL_DSL_*` property that you use, for example `owl_dsl:OWL_DSL_000001 a owl:AnnotationProperty .`
+Without the declaration, py-horned-owl leaves out the annotations of classes and properties, and gives no warning.
+
+py-horned-owl does not read imported ontologies either. If a class uses a property that only an imported ontology declares, rendering it
+raises `owl_dsl.PyHornedOWLUndeclaredPropertyException`. Merge the imports into one file first, for example with
+[ROBOT](https://robot.obolibrary.org/merge): `robot merge --input onto.owl --output merged.owl`. You can also declare the property in
+the file itself, but then give it an `rdfs:label` or phrases there too. Without them, its statements are left out of the text.
 
 To configure a renderer from the ontology alone (the preferred approach), use
 `resolve_definition_properties` with no configuration file:
@@ -155,7 +175,7 @@ To configure a renderer from the ontology alone (the preferred approach), use
 from owl_dsl.annotations import resolve_definition_properties
 
 # Ontology-embedded OWL_DSL_* annotations only
-definition_properties, _ = resolve_definition_properties(handler, ontology, "path/to/ontology.owl")
+definition_properties = resolve_definition_properties(handler, ontology)
 ```
 
 ### YAML Configuration File
@@ -212,8 +232,8 @@ no expert definition properties):
 ```python
 from owl_dsl.annotations import resolve_definition_properties
 
-definition_properties, _ = resolve_definition_properties(
-    handler, ontology, "path/to/ontology.owl", configuration_file="path/to/config.yaml"
+definition_properties = resolve_definition_properties(
+    handler, ontology, configuration_file="path/to/config.yaml"
 )
 ```
 

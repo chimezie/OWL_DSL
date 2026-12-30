@@ -23,7 +23,7 @@ A configuration file (`configuration_file`), a YAML file, can be used with the r
 
 ```python
 from owl_dsl.annotations import resolve_definition_properties
-definition_properties, _ = resolve_definition_properties(handler, None, None, configuration_file)
+definition_properties = resolve_definition_properties(handler, None, configuration_file)
 ```
 
 Most importantly, `renderer` has a `handle_owl_class` method that takes a class IRI string
