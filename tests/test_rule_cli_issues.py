@@ -74,7 +74,7 @@ def test_render_rules_words_the_rules_of_an_owl_file(owl_file):
     """
     `owl_dsl.render_rules` crashes on every ontology: `TypeError: 'NoneType' object is not callable`
 
-    **Severity:** High (the command cannot be used) · **Component:** `owl_dsl.rule_cli` (`main`)
+    **Severity:** High (the command cannot be used) · **Component:** `owl_dsl.rule_cli` (`main`) · **Issue:** #20
 
     ## Summary
 
@@ -116,41 +116,60 @@ def test_render_rules_words_the_rules_of_an_owl_file(owl_file):
 
     ## Root cause
 
-    `main` opens the file with owlready2, because FuXi needs the rdflib graph that owlready2 offers, and passes the same
-    object to `RuleRenderer`. `CNLRenderer.__init__` calls `get_object_properties()` on it, which is a py-horned-owl
-    method. An owlready2 ontology returns `None` for an attribute that it does not know, hence the unclear message. The
-    `--sqlite-file` option passes the same kind of object, so it should fail in the same way (not tested).
+    Two libraries can open an ontology, and their objects are not interchangeable. FuXi, which extracts the rules,
+    needs the rdflib graph that *owlready2* offers. `RuleRenderer`, which words them, needs an ontology of
+    *py-horned-owl*. `main` in `src/owl_dsl/rule_cli.py` opens the file once, with owlready2, and gives that object to
+    both. This is the defect.
+
+    The renderer then calls `get_object_properties()`, a method that only py-horned-owl has. For a name that it does
+    not know, owlready2 returns `None` and does not raise an error. The program therefore calls `None`, and the message
+    does not say that a method is missing.
+
+    `--sqlite-file` passes the same kind of object, and fails in the same way. No test covers it.
+
+    ## How the failure appears
+
+    The test runs the command through Click's `CliRunner`, with `catch_exceptions=False`, so the `TypeError` itself is
+    the failure. It is raised in `renderer.py`, while the renderer is created, but its cause is in `rule_cli.py`.
 
     ## How to fix
 
-    Open the file with py-horned-owl for the renderer, as `owl_dsl.cli` does, and keep a separate rdflib graph for FuXi.
-    Two points need care:
+    In `rule_cli.py`, open the file with py-horned-owl as well, as `owl_dsl.cli` does, and give that ontology to
+    `RuleRenderer`. Keep the owlready2 one for FuXi. Two points need care:
 
     * With `--sqlite-file` there is no OWL file for py-horned-owl to open. Either export the stored ontology first, or
       drop the option.
-    * `resolve_definition_properties` reads the annotations from the ontology's rdflib graph when it is an owlready2
-      ontology, and otherwise parses the file again (issue #5).
+    * `resolve_definition_properties`, on the next line, also receives the ontology. It reads the annotations from the
+      rdflib graph of an owlready2 ontology, and otherwise reads the file again (issue #5).
 
     ## Debugging
 
-    The failure is in the test process: debug the pytest configuration for this test, with `--runxfail` under
-    *Additional Arguments*. The test calls the command through Click's `CliRunner`, which captures standard input and
-    output, so a console debugger such as `pdb` cannot be used inside it. `tests/debug_cues/check_render_rules_crash.py`
-    runs the command directly instead, and re-checks every value below. Rerun until it passes:
+    ### How to run it
+
+    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with
+    `--runxfail` under *Additional Arguments*, so that the `xfail` marker does not hide the failure. `pdb` cannot be
+    used inside `CliRunner`, because it captures the terminal. `tests/debug_cues/check_render_rules_crash.py` checks
+    the breakpoints below, and their main values, again. Rerun the test until it passes:
 
         until uv run pytest 'tests/test_rule_cli_issues.py::test_render_rules_words_the_rules_of_an_owl_file' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
 
-    Breakpoints (lines as of 2026-12-22; search for the code shown if they have moved):
+    ### Breakpoints
 
-    1. **The wrong kind of ontology.** `src/owl_dsl/rule_cli.py:171`, `main`,
-       `renderer = RuleRenderer(ontology, ontology_namespace_baseuri, verbose=verbose)`. No condition.
-       - `type(ontology).__name__` → `'Ontology'` (owlready2) now, `'PyIndexedOntology'` after the fix.
-       - `len(program)` → `2`: the rules have been extracted, so FuXi's part works.
-       - After the fix: still fires.
-    2. **The call that fails.** `src/owl_dsl/renderer.py:334`, `_get_all_property_iris`,
-       `result.update(self.ontology.get_object_properties())`. No condition.
-       - `self.ontology.get_object_properties` → `None` now, a method after the fix.
-       - After the fix: still fires.
+    The line numbers are those of commit 89b6fdf. They move as you edit, so search for the code shown.
+
+    1. **The renderer is given the wrong kind of ontology.** `src/owl_dsl/rule_cli.py:171`, `main`,
+       `renderer = RuleRenderer(ontology, ontology_namespace_baseuri, verbose=verbose)`. No condition. The fix belongs
+       here.
+       - `len(program)` is `2`: the rules have been extracted, so FuXi's part works.
+       - `type(ontology)` is owlready2's `Ontology`. **This is the defect.** After the fix, the renderer receives a
+         `PyIndexedOntology`.
+       - After the fix: still stops.
+    2. **The call that fails.** `src/owl_dsl/renderer.py:336`, `_get_all_property_iris`,
+       `result.update(self.ontology.get_object_properties())`. No condition. This line only shows the defect.
+       - `self.ontology.get_object_properties` is `None` now, and a method after the fix.
+       - `self.ontology.no_such_name` is also `None` now. owlready2 gives this answer for any unknown name, which
+         explains the unclear message.
+       - After the fix: still stops, but does not raise.
 
     ## Layers
 
@@ -183,7 +202,7 @@ def test_a_subclass_rule_reads_as_an_english_sentence(owl_file):
     """
     `RuleRenderer`: the sentence for a subclass rule contains a stray variable ("Every heart ?x is an organ.")
 
-    **Severity:** Low (wording) · **Component:** `owl_dsl.rule_renderer` (`render_rule_component`)
+    **Severity:** Low (wording) · **Component:** `owl_dsl.rule_renderer` (`render_rule_component`) · **Issue:** #17
 
     ## Summary
 
@@ -220,35 +239,59 @@ def test_a_subclass_rule_reads_as_an_english_sentence(owl_file):
 
     ## Root cause
 
-    When the body is worded "Every ...", the subject has already been named, and the head must not repeat it. The branch
-    of `render_rule_component` for properties does this, through `subject_prefix`. The branch for class membership
-    always puts the variable first.
+    A *rule* such as `{ ?x a :Heart } => { ?x a :Organ }` has a *body*, the conditions before the arrow, and a *head*,
+    the conclusion after it. The library FuXi reads the rule, and `RuleRenderer` words it: `render_rule_component`
+    words one part at a time, and `render_rule` joins the text of the body and the text of the head into a sentence.
+
+    Whether the head should name its subject depends on how the body is worded:
+
+    * one class membership: "Every heart ...". The subject has been named, and the head must not repeat it.
+    * several conditions: "If ... and ..., then". The head starts a new clause, and needs its subject.
+    * one property statement: "If ?x has ?y ..., then". The head needs its subject here too.
+
+    `render_rule_component` words a head that is a class membership on line 210, and always puts the variable first.
+    That is wrong in the first case, which is this rule. The parameter `body_is_conjunction` does not help: it says
+    whether the body has several conditions, so it is `False` in the first case and in the third.
+
+    ## How the failure appears
+
+    The test fails with an `AssertionError` that shows the expected and the actual sentence. No error is raised in the
+    renderer.
 
     ## How to fix
 
-    Apply the same condition in the class-membership branch: name the subject only when the body is a conjunction, or a
-    property atom. For a single property atom in the body ("If ?x has ?y as their location, then ?x is a disease.") the
-    subject must stay, and `body_is_conjunction` is false there too. So the head needs to know whether the body was
-    worded "Every ...", and not only whether it is a conjunction. The control test in this file guards that case.
+    The head needs to know whether the body was worded "Every ...". `render_rule` knows the body, so it can pass that
+    on, and line 210 can leave the subject out. The same information corrects issue #18
+    (`test_a_property_head_keeps_its_subject_after_a_property_body`), where the subject is missing.
+
+    The tempting fix is to name the subject only if `body_is_conjunction` is true. It passes this test, but gives "If
+    ?x has ?y as their location, then is a disease." for the third case.
+    `test_control_the_renderer_accepts_a_py_horned_owl_ontology` guards against that.
 
     ## Debugging
 
-    The failure is in the test process: debug the pytest configuration for this test, with `--runxfail` under
-    *Additional Arguments*. `tests/debug_cues/check_subclass_rule_sentence.py` re-checks every value below. Rerun until
-    it passes:
+    ### How to run it
+
+    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with
+    `--runxfail` under *Additional Arguments*, so that the `xfail` marker does not hide the failure.
+    `tests/debug_cues/check_subclass_rule_sentence.py` checks the breakpoints below, and their main values, again.
+    Rerun the test until it passes:
 
         until uv run pytest 'tests/test_rule_cli_issues.py::test_a_subclass_rule_reads_as_an_english_sentence' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
 
-    Breakpoints (lines as of 2026-12-22; search for the code shown if they have moved), both in
-    `src/owl_dsl/rule_renderer.py`:
+    ### Breakpoints
+
+    The line numbers are those of commit 89b6fdf. They move as you edit, so search for the code shown. Both are in
+    `src/owl_dsl/rule_renderer.py`. `render_rule` words the head first.
 
     1. **The head names the subject.** Line 210, `render_rule_component`, `f"{subject_terms} is "`. No condition.
-       - `subject_terms` → `'?x'`, and `body_is_conjunction` → `False`.
-       - After the fix: may still fire, but the variable is left out.
+       - `subject_terms` is `'?x'`, the stray variable. **This is the defect**: the line adds it in every case.
+       - `body_is_conjunction` is `False`. This is all that the head knows about the body, and it is not enough.
+       - After the fix: may still stop, but the variable is left out of the text.
     2. **The two parts are joined.** Line 111, `render_rule`, `if body.startswith("Every ")`. No condition.
-       - `body` → `'Every heart'`.
-       - `head` → `'?x is an organ'` now, `'is an organ'` after the fix.
-       - After the fix: still fires.
+       - `body` is `'Every heart'`, now and after the fix. It has named the subject.
+       - `head` is `'?x is an organ'` now, which names it again, and `'is an organ'` after the fix.
+       - After the fix: still stops.
 
     Replicating test: `tests/test_rule_cli_issues.py::test_a_subclass_rule_reads_as_an_english_sentence`
     """
@@ -272,7 +315,7 @@ def test_a_rule_with_an_existential_head_is_worded(owl_file):
     `RuleRenderer`: a rule with an existential head is worded "Every heart None."
 
     **Severity:** Medium (the sentence loses the rule's conclusion) · **Component:** `owl_dsl.rule_renderer`
-    (`render_rule_component`)
+    (`render_rule_component`) · **Issue:** #19
 
     ## Summary
 
@@ -312,33 +355,59 @@ def test_a_rule_with_an_existential_head_is_worded(owl_file):
 
     ## Root cause
 
-    `render_rule_component` has a branch for `Uniterm` and one for `And`. An `Exists` matches neither, so the method
-    ends without a `return`, and `render_rule` puts the resulting `None` into the sentence.
+    A *rule* such as `{ ?x a :Heart } => { ?x a :Organ }` has a *body*, the conditions before the arrow, and a *head*,
+    the conclusion after it. The library FuXi reads the rule, and `RuleRenderer` words it: `render_rule_component`
+    words one part at a time, and `render_rule` joins the text of the body and the text of the head into a sentence.
+
+    The head of this rule speaks of something that it does not name: "some organ". In N3 this is a blank node, `_:y`,
+    and FuXi gives such a head as an `Exists`. `render_rule_component` has a branch for a single statement (`Uniterm`)
+    and one for several (`And`). An `Exists` matches neither, so the method ends without a `return`, and Python returns
+    `None`. This is the defect. `render_rule` then writes that `None` into the sentence, so no error is raised.
+
+    ## How the failure appears
+
+    The test fails with an `AssertionError` that shows "None" in the sentence.
 
     ## How to fix
 
-    Add a case for `Exists`. Its `formula` is a `Uniterm` or an `And`, and `declare` holds the blank nodes. Word a blank
-    node by the class that the head gives it ("some organ"), as `CNLRenderer` words an existential restriction. Let any
-    other component raise an error that names its type, so that a missing case cannot pass unnoticed.
+    `render_rule_component` needs a branch for `Exists`, which is in `fuxi.Horn.PositiveConditions`:
+
+    * Its `formula` is a `Uniterm` or an `And`, and its `declare` holds the blank nodes.
+    * Word a blank node by the class that the head gives it ("some organ"), as `CNLRenderer` words an existential
+      restriction. Decide what to write if the head gives it no class.
+    * After "Every heart", the head must not name `?x` again (issue #17).
+    * Let any other component raise an error that names its type, so that a missing branch cannot pass unnoticed.
 
     ## Debugging
 
-    The failure is in the test process: debug the pytest configuration for this test, with `--runxfail` under
-    *Additional Arguments*. `tests/debug_cues/check_existential_head_sentence.py` re-checks every value below. Rerun
-    until it passes:
+    ### How to run it
+
+    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with
+    `--runxfail` under *Additional Arguments*, so that the `xfail` marker does not hide the failure.
+    `tests/debug_cues/check_existential_head_sentence.py` checks the breakpoints below, and their main values, again.
+    Rerun the test until it passes:
 
         until uv run pytest 'tests/test_rule_cli_issues.py::test_a_rule_with_an_existential_head_is_worded' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
 
-    Breakpoints (lines as of 2026-12-22; search for the code shown if they have moved), both in
-    `src/owl_dsl/rule_renderer.py`:
+    ### Breakpoints
+
+    The line numbers are those of commit 89b6fdf. They move as you edit, so search for the code shown. Both are in
+    `src/owl_dsl/rule_renderer.py`.
 
     1. **No branch matches.** Line 239, `render_rule_component`, `elif isinstance(rule_component, And):`. Condition:
-       `not isinstance(rule_component, And)`.
-       - `type(rule_component).__name__` → `'Exists'`.
-       - After the fix: may no longer fire, if the new case comes first.
-    2. **The missing conclusion.** Line 111, `render_rule`, `if body.startswith("Every ")`. No condition.
-       - `head` → `None` now, a phrase after the fix.
-       - After the fix: still fires.
+       `not isinstance(rule_component, And)`. This is the last kind that the method knows.
+       - `type(rule_component).__name__` is `'Exists'`.
+       - `rule_component.formula` is an `And` of two statements about the same unnamed thing. This is the conclusion
+         that must reach the sentence.
+       - `rule_component.declare` is a set with one blank node. FuXi makes up its long name, which must not appear in
+         the sentence.
+       - Step over the line. The method ends, and returns `None` to the caller. **This is the defect.**
+       - After the fix: no longer stops, if the new branch comes before this line.
+    2. **The missing conclusion.** Line 111, `render_rule`, `if body.startswith("Every ")`. No condition. This line
+       only shows the defect.
+       - `body` is `'Every heart'`, now and after the fix.
+       - `head` is `None` now. After the fix, it is a phrase, such as `'has some organ as their location'`.
+       - After the fix: still stops.
 
     Replicating test: `tests/test_rule_cli_issues.py::test_a_rule_with_an_existential_head_is_worded`
     """
@@ -372,6 +441,7 @@ def test_a_property_head_keeps_its_subject_after_a_property_body(
     `RuleRenderer`: a rule from one property to another loses its subject ("If ?x has ?y as their location, then has ...")
 
     **Severity:** Medium (the sentence is ambiguous) · **Component:** `owl_dsl.rule_renderer` (`render_rule_component`)
+    · **Issue:** #18
 
     ## Summary
 
@@ -416,37 +486,64 @@ def test_a_property_head_keeps_its_subject_after_a_property_body(
 
     ## Root cause
 
-    The property branch of `render_rule_component` names the subject of a head only when `body_is_conjunction` is true. The
-    subject may be left out only after "Every ...", and a single property atom is not worded that way.
+    A *rule* such as `{ ?x a :Heart } => { ?x a :Organ }` has a *body*, the conditions before the arrow, and a *head*,
+    the conclusion after it. The library FuXi reads the rule, and `RuleRenderer` words it: `render_rule_component`
+    words one part at a time, and `render_rule` joins the text of the body and the text of the head into a sentence.
+
+    Whether the head should name its subject depends on how the body is worded:
+
+    * one class membership: "Every heart ...". The subject has been named, and the head must not repeat it.
+    * several conditions: "If ... and ..., then". The head starts a new clause, and needs its subject.
+    * one property statement: "If ?x has ?y ..., then". The head needs its subject here too.
+
+    `render_rule_component` words a head that is a property statement on lines 226 to 230, and names the subject only
+    if `body_is_conjunction` is true. That parameter says whether the body has several conditions. It is `False` in the
+    first case, where the subject should be left out, but also in the third, which is this rule. This is the defect.
+
+    ## How the failure appears
+
+    The test fails with an `AssertionError` that shows the expected and the actual sentence. No error is raised in the
+    renderer.
 
     ## How to fix
 
-    This is the counterpart of `test_a_subclass_rule_reads_as_an_english_sentence`. The head needs to know whether the body
-    was worded "Every ...", and not whether it is a conjunction. The same condition corrects both branches.
+    This is the counterpart of `test_a_subclass_rule_reads_as_an_english_sentence` (issue #17). The head needs to know
+    whether the body was worded "Every ...", and not whether it is a conjunction. `render_rule` knows the body, so it
+    can pass that on. The same information corrects both kinds of head.
 
-    The tempting fix is to name the subject in every head. It passes this test, but turns "Every Web Slinger has flying as
-    their means of locomotion." into "Every Web Slinger ?x has ...". `tests/test_introspective_rule_rendering.py` guards
-    against that.
+    The tempting fix is to name the subject in every head. It passes this test, but turns "Every Web Slinger has flying
+    as their means of locomotion." into "Every Web Slinger ?slinger has ...". `test_rule_rendering` in
+    `tests/test_introspective_rule_rendering.py` guards against that.
 
     ## Debugging
 
-    The failure is in the test process: debug the pytest configuration for this test, with `--runxfail` under
-    *Additional Arguments*. `tests/debug_cues/check_property_head_subject.py` re-checks every value below, for the first
-    rule. Rerun until it passes:
+    ### How to run it
+
+    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with
+    `--runxfail` under *Additional Arguments*, so that the `xfail` marker does not hide the failure. The test runs
+    twice, as `[same-direction]` and `[inverse]`; the values are those of the first.
+    `tests/debug_cues/check_property_head_subject.py` checks the breakpoints below, and their main values, again. Rerun
+    the test until it passes:
 
         until uv run pytest 'tests/test_rule_cli_issues.py::test_a_property_head_keeps_its_subject_after_a_property_body' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
 
-    Breakpoints (lines as of commit 3dd653a; search for the code shown if they have moved), both in
-    `src/owl_dsl/rule_renderer.py`:
+    ### Breakpoints
+
+    The line numbers are those of commit 89b6fdf. They move as you edit, so search for the code shown. Both are in
+    `src/owl_dsl/rule_renderer.py`.
 
     1. **The subject is left out.** Line 226, `render_rule_component`, `subject_prefix = (`. Condition:
        `not rendering_body`, which selects the head.
-       - `subject.n3()` → `'?x'`, and `body_is_conjunction` → `False`.
-       - After the fix: may still fire, but `subject_prefix` becomes `'?x '`.
+       - `subject` is the variable `x`: the subject is known at this point.
+       - `body_is_conjunction` is `False`, and the statement uses it to decide. **This is the defect.**
+       - Step over the statement. `subject_prefix` is `''` now, and `'?x '` after the fix.
+       - After the fix: may still stop.
     2. **The two parts are joined.** Line 111, `render_rule`, `if body.startswith("Every ")`. No condition.
-       - `body` → `'?x has ?y as their location'`.
-       - `head` → `'has ?y as their near'` now, `'?x has ?y as their near'` after the fix.
-       - After the fix: still fires.
+       - `body` is `'?x has ?y as their location'`, now and after the fix. It does not start with "Every ", so the
+         sentence will be "If ..., then ...".
+       - `head` is `'has ?y as their near'` now, without a subject, and `'?x has ?y as their near'` after the fix. For
+         `[inverse]` it is `'has ?x as their near'` now, where a reader would take the wrong subject.
+       - After the fix: still stops.
 
     Replicating test: `tests/test_rule_cli_issues.py::test_a_property_head_keeps_its_subject_after_a_property_body`
     """

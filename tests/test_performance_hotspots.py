@@ -266,38 +266,81 @@ def test_annotations_are_read_from_non_rdf_serializations(ontology_files, extens
 
     **Component:** `owl_dsl.annotations` (`load_annotations_graph`) · **Issue:** #5
 
+    ## What is wrong
+
+    An OWL ontology can be saved in several formats. Some are forms of RDF (`.owl`, `.ttl`), and others are not: OWL
+    functional syntax (`.ofn`) and OWL/XML (`.owx`). OWL_DSL opens all of them, but stops with `ParserError` as soon as
+    it renders something from an `.ofn` or `.owx` file.
+
+    ## Why it happens
+
+    The program reads the same file twice, with two libraries, and the second one does not know these formats:
+
+    1. The command opens the file with py-horned-owl, which reads every format.
+    2. `resolve_definition_properties` then looks for OWL_DSL's own annotations in the ontology. They say how to word
+       things: for example, `OWL_DSL_000001` on the property `partOf` holds the phrase "is a component of {}".
+    3. It calls `load_annotations_graph`, which should return those annotations as an rdflib graph. It does so by
+       reading the file again, with `graph.parse`. rdflib reads only RDF, so this line raises the error.
+
+    The defect is that the file is read a second time, although the annotations are already in memory.
+
     ## What the test exercises
 
-    It saves one ontology as `.ofn` and `.owx`, configures a renderer from each file, and expects the phrase templates
-    and the custom definition property. The first control does the same with RDF/XML, and passes.
+    It saves one ontology as `.ofn` and `.owx`, configures a renderer from each file, and expects the phrases of
+    `partOf` and the custom definition property. The first control does the same with RDF/XML, and passes.
+
+    ## How the failure appears
+
+    The test calls the functions directly, so the `ParserError` is its failure. The message says that rdflib could not
+    guess the format "so tried Turtle". That is a guess after an unknown file extension, and there is nothing wrong
+    with the file.
 
     ## How to fix
 
-    Take the annotations from the py-horned-owl ontology, which is already open, and put them in a small rdflib graph,
-    so that the code that reads the graph can stay as it is. The issue body lists the annotations to copy, and three
-    cases that must keep working.
+    `load_annotations_graph` must return the same kind of graph as before, built from the ontology in memory. The code
+    that reads the graph can then stay as it is. The graph needs:
+
+    * The annotations whose property starts with `http://purl.org/ontology-dsl#`. They are the `OntologyAnnotation` and
+      `AnnotationAssertion` components in `ontology.get_components()`.
+    * The statement that the ontology is an `owl:Ontology`. The reading code finds the ontology by this type. Without
+      it, the definition properties are not found.
+    * A `URIRef` for each address. rdflib does not find a subject that is given as a plain string.
+
+    Three cases must keep working: an RDF file that gives its definition properties as a list (py-horned-owl loses the
+    members of the list; the second control guards this), callers that pass only a path, and `lint_ontology`, which
+    uses the returned graph.
 
     ## Debugging
 
-    The failure is in the test process: debug the pytest configuration for this test, with `--runxfail` under
-    *Additional Arguments*. `tests/debug_cues/check_annotations_need_rdf_file.py` re-checks every value below. Rerun
-    until it passes:
+    ### How to run it
+
+    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with
+    `--runxfail` under *Additional Arguments*, so that the `xfail` marker does not hide the failure.
+    `tests/debug_cues/check_annotations_need_rdf_file.py` checks the breakpoints below, and their main values, again.
+    Rerun the test until it passes:
 
         until uv run pytest 'tests/test_performance_hotspots.py::test_annotations_are_read_from_non_rdf_serializations' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
 
-    Breakpoints (lines as of 2026-12-28; search for the code shown if they have moved), both in
-    `src/owl_dsl/annotations.py`:
+    ### Breakpoints
+
+    The line numbers are those of commit 89b6fdf. They move as you edit, so search for the code shown. All are in
+    `src/owl_dsl/annotations.py`.
 
     1. **The annotations are already in memory.** Line 418, `resolve_definition_properties`,
        `annotation_graph = load_annotations_graph(ontology, owl_url_or_path)`. No condition.
-       - `type(ontology).__name__` → `'PyIndexedOntology'`.
-       - `ontology.get_annotations(ontology_property, template)`, with `'http://example.org/onto#partOf'` and
-         `'http://purl.org/ontology-dsl#OWL_DSL_000001'` as the arguments → `['is a component of {}']`.
-       - After the fix: still fires, with the same values.
-    2. **The file is parsed again.** Line 325, `load_annotations_graph`, `graph.parse(owl_url_or_path)`. No condition.
-       - `hasattr(ontology, 'world')` → `False`, which is why this branch runs.
-       - `owl_url_or_path` ends in `.ofn` (or `.owx`). Stepping over the line raises `ParserError`.
-       - After the fix: no longer fires for these two files.
+       - `ontology.get_annotations('http://example.org/onto#partOf', 'http://purl.org/ontology-dsl#OWL_DSL_000001')` is
+         `['is a component of {}']`, now and after the fix. The phrase that is about to be looked for in the file is
+         here.
+       - After the fix: still stops.
+    2. **The file is read again.** Line 325, `load_annotations_graph`, `graph.parse(owl_url_or_path)`. No condition.
+       - `hasattr(ontology, 'world')` is `False`. Only owlready2's ontologies have a `world`, so the function took this
+         branch, which reads the file.
+       - `graph.parse(owl_url_or_path)` raises the `ParserError`. **This is the defect.**
+       - After the fix: no longer stops for these two formats.
+    3. **The annotations have been collected.** Line 419, `resolve_definition_properties`,
+       `if annotation_graph is not None:`. Not reached now.
+       - After the fix, `print(annotation_graph.serialize())` shows at least five statements: three phrases of
+         `partOf`, the definition property of the ontology, and the type of the ontology.
 
     Replicating test: `tests/test_performance_hotspots.py::test_annotations_are_read_from_non_rdf_serializations`
     """

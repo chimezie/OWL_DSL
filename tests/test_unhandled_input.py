@@ -74,48 +74,81 @@ def test_control_plain_conjunctive_rule_renders():
 )
 def test_builtin_with_variable_arguments_renders():
     """
-    ``RuleRenderer`` raises ``TypeError`` for a rule body with a built-in between two variables
+    `RuleRenderer` raises `TypeError` for a rule body with a built-in between two variables
 
     **Issue:** #8
 
+    ## What is wrong
+
+    A rule with three or more conditions, one of them a comparison such as "?v is not less than ?w", cannot be worded.
+    The renderer raises `TypeError: sequence item 1: expected str instance, NoneType found`.
+
+    ## Why it happens
+
+    A *rule* such as `{ ?x a :Heart } => { ?x a :Organ }` has a *body*, the conditions before the arrow, and a *head*,
+    the conclusion after it. The library FuXi reads the rule, and `RuleRenderer` words it: `render_rule_component`
+    words one part at a time, and `render_rule` joins the text of the body and the text of the head into a sentence.
+
+    FuXi gives a single statement as a `Uniterm`, several statements together as an `And`, and a comparison, such as
+    `?v math:notLessThan 3`, as an `N3Builtin`. Such a comparison is called a *built-in*.
+
+    `render_rule_component` has a branch for `Uniterm` and one for `And`, and none for `N3Builtin`. For a built-in, it
+    reaches its end without a `return`, so Python returns `None`. The `And` branch then joins the texts of all
+    conditions, and `str.join` does not accept `None`. The `TypeError` is therefore only the consequence. The missing
+    branch is the defect.
+
     ## What the test exercises
 
-    It renders a rule with two property conditions and ``?v math:notLessThan ?w``. It expects a sentence without ``None``.
+    It renders a rule with two property conditions and `?v math:notLessThan ?w`. It expects a sentence without `None`.
+
+    ## How the failure appears
+
+    The test calls the renderer directly, so an error in the renderer is the test's failure. The message mentions a
+    "sequence item" because `join` found the `None` in the list of texts.
 
     ## How to fix
 
-    ``render_rule_component`` has a branch for ``Uniterm`` and one for ``And``. Give it one for FuXi's ``N3Builtin``, whose
-    two arguments are ``argument`` and ``result``, and whose operator is ``uri``. The operators need words of their own, such
-    as "is not less than". Decide what an operator without words should produce; it should not be ``None``.
+    Give `N3Builtin` a branch of its own in `render_rule_component`, before the one for `And`. It must return words for
+    the comparison, such as "?v is not less than ?w". The operator is in `uri`, and the two sides are in `argument` and
+    `result`. Decide what an operator without words should produce: its name, or an error, but not `None`.
 
     ## Debugging
 
-    The failure is in the test process: debug the pytest configuration for this test, with ``--runxfail`` under
-    *Additional Arguments*. ``tests/debug_cues/check_rule_builtins_and_conjunctions.py`` re-checks every value below. Rerun until
-    it passes:
+    ### How to run it
+
+    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with
+    `--runxfail` under *Additional Arguments*, so that the `xfail` marker does not hide the failure.
+    `tests/debug_cues/check_rule_builtins_and_conjunctions.py` checks the breakpoints below, and their main values,
+    again. Rerun the test until it passes:
 
         until uv run pytest 'tests/test_unhandled_input.py::test_builtin_with_variable_arguments_renders' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
 
-    Breakpoints (lines as of 2026-12-28; search for the code shown if they have moved), both in
-    ``src/owl_dsl/rule_renderer.py``, ``render_rule_component``:
+    ### Breakpoints
 
-    1. **No branch matches the built-in.** Line 239, ``elif isinstance(rule_component, And):``. Condition:
-       ``type(rule_component).__name__ == 'N3Builtin'``.
-       - ``rule_component.uri`` ends in ``#notLessThan``, ``rule_component.argument`` → ``?v`` and
-         ``rule_component.result`` → ``?w``.
-       - ``hasattr(rule_component, 'arg')`` → ``False``.
-       - After the fix: no longer fires, if the new branch comes before this line.
-    2. **The missing phrase reaches the sentence.** Line 285,
-       ``return pretty_print_list([i[0] for i in items], and_char=", and ")``. No condition.
-       - ``items[2][0]`` → ``None`` now, a phrase after the fix. ``items[0][0]`` → ``'?x has the number ?v'``.
-       - After the fix: still fires, unless the conjunction is also reworked.
+    The line numbers are those of commit 89b6fdf. They move as you edit, so search for the code shown. Both are in
+    `src/owl_dsl/rule_renderer.py`, `render_rule_component`.
+
+    1. **No branch matches the built-in.** Line 239, `elif isinstance(rule_component, And):`. Condition:
+       `type(rule_component).__name__ == 'N3Builtin'`. The method is called for the built-in, and this is the last kind
+       that it knows.
+       - `rule_component` is `math:notLessThan(?v, ?w)`, the comparison to be worded.
+       - `str(rule_component.uri)` ends in `#notLessThan`. This is the operator that needs words.
+       - `rule_component.argument` and `rule_component.result` are the variables `v` and `w`.
+       - Step over the line. The method ends, and you are back in the caller with `None`. **This is the defect.**
+       - After the fix: no longer stops, if the new branch comes before this line.
+    2. **The missing text causes the error.** Line 285,
+       `return pretty_print_list([i[0] for i in items], and_char=", and ")`. No condition.
+       - `[text for text, _ in items]` is `['?x has the number ?v', '?x starts on ?w', None]` now. After the fix, the
+         third text is a phrase, such as `'?v is not less than ?w'`.
+       - Stepping over the line raises the `TypeError`.
+       - After the fix: still stops, unless you also rework the `And` branch.
 
     ## Layers
 
-    A body with a property before a class membership fails earlier, on line 256:
-    ``test_builtin_after_a_property_and_a_class_membership_renders``.
+    If a property comes before a class membership in the body, another error comes first:
+    `test_builtin_after_a_property_and_a_class_membership_renders`.
 
-    Replicating test: ``tests/test_unhandled_input.py::test_builtin_with_variable_arguments_renders``
+    Replicating test: `tests/test_unhandled_input.py::test_builtin_with_variable_arguments_renders`
     """
     (sentence,) = render(
         HEAD
@@ -129,40 +162,72 @@ def test_builtin_with_variable_arguments_renders():
 )
 def test_builtin_with_literal_argument_does_not_render_none():
     """
-    ``RuleRenderer`` words a built-in with a literal argument as ``None``
+    `RuleRenderer` words a built-in with a literal argument as `None`
 
     **Issue:** #8
 
+    ## What is wrong
+
+    The rule "if ?x has the number ?v, and ?v is not less than 3, then ?x is part of ?v" is worded "If ?x has the
+    number ?v and None, then ?x is part of ?v." The comparison is lost, and no error is raised.
+
+    ## Why it happens
+
+    A *rule* such as `{ ?x a :Heart } => { ?x a :Organ }` has a *body*, the conditions before the arrow, and a *head*,
+    the conclusion after it. The library FuXi reads the rule, and `RuleRenderer` words it: `render_rule_component`
+    words one part at a time, and `render_rule` joins the text of the body and the text of the head into a sentence.
+
+    FuXi gives a single statement as a `Uniterm`, several statements together as an `And`, and a comparison, such as
+    `?v math:notLessThan 3`, as an `N3Builtin`. Such a comparison is called a *built-in*.
+
+    `render_rule_component` has no branch for `N3Builtin`, so it returns `None`, as in
+    `test_builtin_with_variable_arguments_renders`. The result differs because this rule has only two conditions.
+    `pretty_print_list` joins two texts with `str.format`, which turns `None` into the word "None", and three or more
+    with `str.join`, which raises an error.
+
     ## What the test exercises
 
-    It renders a rule with one property condition and ``?v math:notLessThan 3``. With two conditions, the sentence is put
-    together by ``str.format``, which accepts ``None``, so there is wrong output instead of an error.
+    It renders a rule with one property condition and `?v math:notLessThan 3`. It expects a sentence without `None`.
+
+    ## How the failure appears
+
+    The test fails with an `AssertionError` that shows the sentence with "None" in it.
 
     ## How to fix
 
-    The cause and the fix are those of ``test_builtin_with_variable_arguments_renders``. A literal argument also needs
-    wording: ``render_condition_argument`` puts it in quotation marks (``'3'``), which you may not want for a number.
+    The new branch for `N3Builtin` corrects this too. One side of the comparison is a value here, and not a variable.
+    The existing method `render_condition_argument` puts values in quotation marks (`'3'`). Decide whether you want
+    that for numbers.
 
     ## Debugging
 
-    The failure is in the test process: debug the pytest configuration for this test, with ``--runxfail`` under
-    *Additional Arguments*. ``tests/debug_cues/check_rule_builtins_and_conjunctions.py`` re-checks every value below. Rerun until
-    it passes:
+    ### How to run it
+
+    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with
+    `--runxfail` under *Additional Arguments*, so that the `xfail` marker does not hide the failure.
+    `tests/debug_cues/check_rule_builtins_and_conjunctions.py` checks the breakpoints below, and their main values,
+    again. Rerun the test until it passes:
 
         until uv run pytest 'tests/test_unhandled_input.py::test_builtin_with_literal_argument_does_not_render_none' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
 
-    Breakpoints (lines as of 2026-12-28; search for the code shown if they have moved), both in
-    ``src/owl_dsl/rule_renderer.py``:
+    ### Breakpoints
 
-    1. **No branch matches the built-in.** Line 239, ``render_rule_component``, ``elif isinstance(rule_component, And):``.
-       Condition: ``type(rule_component).__name__ == 'N3Builtin'``.
-       - ``type(rule_component.result).__name__`` → ``'Literal'``, and ``str(rule_component.result)`` → ``'3'``.
-       - After the fix: no longer fires, if the new branch comes before this line.
-    2. **The finished body.** Line 111, ``render_rule``, ``if body.startswith("Every ")``. No condition.
-       - ``body`` → ``'?x has the number ?v and None'`` now, without ``None`` after the fix.
-       - After the fix: still fires.
+    The line numbers are those of commit 89b6fdf. They move as you edit, so search for the code shown. Both are in
+    `src/owl_dsl/rule_renderer.py`.
 
-    Replicating test: ``tests/test_unhandled_input.py::test_builtin_with_literal_argument_does_not_render_none``
+    1. **No branch matches the built-in.** Line 239, `render_rule_component`, `elif isinstance(rule_component, And):`.
+       Condition: `type(rule_component).__name__ == 'N3Builtin'`.
+       - `rule_component.result` is the literal `3`, which must appear in the sentence.
+       - `self.render_condition_argument(rule_component.result)` is `"'3'"`, the wording with quotation marks.
+       - Step over the line. The method ends, and returns `None` to the caller. **This is the defect.**
+       - After the fix: no longer stops, if the new branch comes before this line.
+    2. **The finished body.** Line 111, `render_rule`, `if body.startswith("Every ")`. No condition. This line only
+       shows the defect.
+       - `body` is `'?x has the number ?v and None'` now. After the fix, it ends in a phrase, such as
+         `"?v is not less than '3'"`.
+       - After the fix: still stops.
+
+    Replicating test: `tests/test_unhandled_input.py::test_builtin_with_literal_argument_does_not_render_none`
     """
     (sentence,) = render(
         HEAD + "{ ?x :n ?v . ?v math:notLessThan 3 } => { ?x :partOf ?v } ."
@@ -175,43 +240,77 @@ def test_builtin_with_literal_argument_does_not_render_none():
 )
 def test_conjunctive_body_with_class_membership_atom():
     """
-    ``RuleRenderer`` garbles a rule body that mixes a class membership with a property
+    `RuleRenderer` garbles a rule body that mixes a class membership with a property
 
     **Issue:** #8
 
+    ## What is wrong
+
+    The rule "if ?v is a visit and ?v starts on ?d, then ?v is part of ?d" is worded "Every visit and ?v starts on ?d
+    ?v is part of ?d." It has the wrong beginning, and no "If ..., then ...".
+
+    ## Why it happens
+
+    A *rule* such as `{ ?x a :Heart } => { ?x a :Organ }` has a *body*, the conditions before the arrow, and a *head*,
+    the conclusion after it. The library FuXi reads the rule, and `RuleRenderer` words it: `render_rule_component`
+    words one part at a time, and `render_rule` joins the text of the body and the text of the head into a sentence.
+
+    There are two forms of sentence. If the only condition is a *class membership*, such as `?v a :Visit`, the sentence
+    is "Every visit ...". Otherwise it is "If ..., then ...". Two places in `src/owl_dsl/rule_renderer.py` go wrong
+    together:
+
+    * `render_rule_component` words every class membership in a body as "Every visit" (line 203). That is right only if
+      it is the whole body. The line cannot tell, because the branch for several conditions (`And`) calls the method
+      for each condition without saying that it is one of several. This is the defect.
+    * `render_rule` looks at the first word of the body to choose the form (line 111). It finds "Every", and chooses
+      wrongly. This is the consequence.
+
     ## What the test exercises
 
-    It renders ``{ ?v a :Visit . ?v :startsOn ?d } => { ?v :partOf ?d }``, and expects the form "If ..., then ...".
-    "Every visit and ?v starts on ?d ?v is part of ?d." is produced now.
+    It renders `{ ?v a :Visit . ?v :startsOn ?d } => { ?v :partOf ?d }`, and expects the form "If ..., then ...".
+
+    ## How the failure appears
+
+    The test fails with an `AssertionError` that shows the garbled sentence.
 
     ## How to fix
 
-    "Every visit" is right only when the membership is the whole body. Inside a conjunction it should read "?v is a
-    visit". Two places decide this: ``render_rule_component`` words the membership without knowing that it is part of a
-    conjunction, and ``render_rule`` chooses the form of the sentence by looking at the first word of the body.
+    A class membership must be worded "?v is a visit" when it is one of several conditions, and "Every visit" when it
+    is the whole body. The `And` branch knows which case it is, so it can tell the method that it calls. The form of
+    the sentence is then right without a change to `render_rule`.
+
+    The tempting fix is to remove "Every" from line 203 altogether. That breaks rules with a single class membership;
+    `test_rule_rendering` in `tests/test_introspective_rule_rendering.py` guards against it.
 
     ## Debugging
 
-    The failure is in the test process: debug the pytest configuration for this test, with ``--runxfail`` under
-    *Additional Arguments*. ``tests/debug_cues/check_rule_builtins_and_conjunctions.py`` re-checks every value below. Rerun until
-    it passes:
+    ### How to run it
+
+    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with
+    `--runxfail` under *Additional Arguments*, so that the `xfail` marker does not hide the failure.
+    `tests/debug_cues/check_rule_builtins_and_conjunctions.py` checks the breakpoints below, and their main values,
+    again. Rerun the test until it passes:
 
         until uv run pytest 'tests/test_unhandled_input.py::test_conjunctive_body_with_class_membership_atom' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
 
-    Breakpoints (lines as of 2026-12-28; search for the code shown if they have moved), both in
-    ``src/owl_dsl/rule_renderer.py``:
+    ### Breakpoints
 
-    1. **The membership is worded as a whole body.** Line 203, ``render_rule_component``,
-       ``return f"Every {class_label}"``. No condition.
-       - ``class_label`` → ``'visit'``, and ``rendering_body`` → ``True``.
-       - The calling frame is the ``And`` branch, which is what this line cannot know.
-       - After the fix: no longer fires for this rule. It must still fire for a body with a single membership.
-    2. **The form of the sentence is chosen.** Line 111, ``render_rule``, ``if body.startswith("Every ")``. No condition.
-       - ``body`` → ``'Every visit and ?v starts on ?d'`` now, ``'?v is a visit and ?v starts on ?d'`` after the fix.
-       - ``head`` → ``'?v is part of ?d'``, before and after.
-       - After the fix: still fires, unless the choice is made in another way.
+    The line numbers are those of commit 89b6fdf. They move as you edit, so search for the code shown. Both are in
+    `src/owl_dsl/rule_renderer.py`.
 
-    Replicating test: ``tests/test_unhandled_input.py::test_conjunctive_body_with_class_membership_atom``
+    1. **The membership is worded as if it were the whole body.** Line 203, `render_rule_component`,
+       `return f"Every {class_label}"`. No condition.
+       - `class_label` is `'visit'`: the condition `?v a :Visit` is being worded.
+       - `rendering_body` is `True`. That is all that the line knows about where it is.
+       - Select the calling frame in the *Frames* list. It is the same method, in its `And` branch. **This is the
+         defect**: the line would need to know that.
+       - After the fix: no longer stops for this rule. It must still stop for a body with a single class membership.
+    2. **The form of the sentence is chosen.** Line 111, `render_rule`, `if body.startswith("Every ")`. No condition.
+       - `body` is `'Every visit and ?v starts on ?d'` now, and `'?v is a visit and ?v starts on ?d'` after the fix.
+       - `body.startswith("Every ")` is `True` now, so the form without "If" is chosen. It is `False` after the fix.
+       - After the fix: still stops.
+
+    Replicating test: `tests/test_unhandled_input.py::test_conjunctive_body_with_class_membership_atom`
     """
     (sentence,) = render(
         HEAD + "{ ?v a :Visit . ?v :startsOn ?d } => { ?v :partOf ?d } ."
@@ -226,46 +325,80 @@ def test_conjunctive_body_with_class_membership_atom():
 )
 def test_builtin_after_a_property_and_a_class_membership_renders():
     """
-    ``RuleRenderer`` raises ``AttributeError`` for a built-in in a body with a property and then a class membership
+    `RuleRenderer` raises `AttributeError` for a built-in in a body with a property and then a class membership
 
     **Issue:** #8
 
+    ## What is wrong
+
+    A rule with a property, a class membership and a comparison, in this order, cannot be worded. The renderer raises
+    `AttributeError: 'N3Builtin' object has no attribute 'arg'`.
+
+    ## Why it happens
+
+    A *rule* such as `{ ?x a :Heart } => { ?x a :Organ }` has a *body*, the conditions before the arrow, and a *head*,
+    the conclusion after it. The library FuXi reads the rule, and `RuleRenderer` words it: `render_rule_component`
+    words one part at a time, and `render_rule` joins the text of the body and the text of the head into a sentence.
+
+    FuXi gives a single statement as a `Uniterm`, several statements together as an `And`, and a comparison, such as
+    `?v math:notLessThan 3`, as an `N3Builtin`. Such a comparison is called a *built-in*.
+
+    In the `And` branch of `render_rule_component`, a loop goes through the conditions. Its purpose is to put a class
+    membership just before the property that uses the same variable. To find the variables of a condition, it reads
+    `condition.arg`. That is where a `Uniterm` keeps its two sides, but an `N3Builtin` keeps them in `argument` and
+    `result`, and its variables in `variables`. The loop was written for `Uniterm` only, and that is the defect.
+
+    The order matters. If the first condition is a property that shares no variable with a class membership, the loop
+    returns at line 285, before it reaches the built-in. That is why the other tests for built-ins do not show this
+    error.
+
     ## What the test exercises
 
-    It renders ``{ ?v :n ?d . ?v a :Visit . ?d math:notLessThan 3 } => { ?v :partOf ?d }``. It expects a sentence that
-    mentions the class and the number, and does not contain ``None``. The order of the conditions matters: if the first
-    one shares no variable with a class membership, the ``And`` branch returns before it reaches the built-in.
+    It renders `{ ?v :n ?d . ?v a :Visit . ?d math:notLessThan 3 } => { ?v :partOf ?d }`. It expects the form "If ...",
+    with the class and the number in it, and neither `None` nor "Every".
+
+    ## How the failure appears
+
+    The test calls the renderer directly, so an error in the renderer is the test's failure.
 
     ## How to fix
 
-    The loop in the ``And`` branch reads ``condition.arg`` for each condition, to find its variables. FuXi's ``N3Builtin``
-    has no ``arg``; it lists its variables in ``variables``. Either let the loop deal with both kinds, or do without it.
+    The `And` branch must be able to word every kind of condition. Either let the loop deal with both kinds, or do
+    without it: a sentence that lists the conditions in their own order is also right.
 
     ## Debugging
 
-    The failure is in the test process: debug the pytest configuration for this test, with ``--runxfail`` under
-    *Additional Arguments*. ``tests/debug_cues/check_rule_builtins_and_conjunctions.py`` re-checks every value below. Rerun until
-    it passes:
+    ### How to run it
+
+    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with
+    `--runxfail` under *Additional Arguments*, so that the `xfail` marker does not hide the failure.
+    `tests/debug_cues/check_rule_builtins_and_conjunctions.py` checks the breakpoints below, and their main values,
+    again. Rerun the test until it passes:
 
         until uv run pytest 'tests/test_unhandled_input.py::test_builtin_after_a_property_and_a_class_membership_renders' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
 
-    Breakpoint (line as of 2026-12-28; search for the code shown if it has moved):
+    ### Breakpoint
 
-    1. **The built-in has no** ``arg``. ``src/owl_dsl/rule_renderer.py:256``, ``render_rule_component``,
-       ``for var in [i for i in condition.arg if isinstance(i, Variable)]:``. Condition:
-       ``type(condition).__name__ == 'N3Builtin'``.
-       - ``hasattr(condition, 'arg')`` → ``False``, and ``len(condition.variables)`` → ``1``.
-       - ``fragments`` → ``['Every visit', '?v has the number ?d']``: the other two conditions are done.
-       - Stepping over the line raises ``AttributeError``.
-       - After the fix: may still fire, depending on the fix, but does not raise.
+    The line numbers are those of commit 89b6fdf. They move as you edit, so search for the code shown.
+
+    1. **The built-in has no** `arg`. `src/owl_dsl/rule_renderer.py:256`, `render_rule_component`,
+       `for var in [i for i in condition.arg if isinstance(i, Variable)]:`. Condition:
+       `type(condition).__name__ == 'N3Builtin'`.
+       - `hasattr(condition, 'arg')` is `False`, and this line reads `condition.arg`. **This is the defect.**
+       - `condition.variables` holds the variable `d`, which the loop is looking for.
+       - `[text for text, _ in items]` is `['?v has the number ?d', 'Every visit', None]`. These are the texts of the
+         three conditions. The second and third are wrong for other reasons, given under "Layers".
+       - Stepping over the line raises the `AttributeError`.
+       - After the fix: may still stop, depending on the fix, but does not raise.
 
     ## Layers
 
-    With this fixed, the sentence still contains ``None``, and "Every visit" instead of "?v is a visit". The causes are
-    those of ``test_builtin_with_literal_argument_does_not_render_none`` and
-    ``test_conjunctive_body_with_class_membership_atom``.
+    This test passes last. With this error fixed, two others remain in the sentence:
 
-    Replicating test: ``tests/test_unhandled_input.py::test_builtin_after_a_property_and_a_class_membership_renders``
+    1. `None`, the cause of `test_builtin_with_literal_argument_does_not_render_none`.
+    2. "Every visit", the cause of `test_conjunctive_body_with_class_membership_atom`.
+
+    Replicating test: `tests/test_unhandled_input.py::test_builtin_after_a_property_and_a_class_membership_renders`
     """
     (sentence,) = render(
         HEAD
@@ -424,55 +557,89 @@ UNDECLARED = """@prefix owl: <http://www.w3.org/2002/07/owl#> .
 """
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="pyhornedowl rejects equivalence between undeclared classes, so the OWL_DSL actions cannot open an ontology whose imports declare them",
-)
 def test_actions_open_an_ontology_with_an_equivalence_between_undeclared_classes(
     tmp_path,
 ):
     """
-    No action can open an RDF ontology that states an equivalence between two undeclared classes
+    No action can open an RDF ontology that states an equivalence for an undeclared class
 
     **Issue:** #7
 
+    ## What is wrong
+
+    `owl_dsl.review` stops with an error for a valid ontology that contains `:X owl:equivalentClass :Y`, "X and Y are
+    the same class", but never says that `X` is a class. This is common in files that link two ontologies: the
+    declarations are in the ontologies that the file imports. Every action is affected.
+
+    ## Why it happens
+
+    Each action in `main` (`src/owl_dsl/cli.py`) first opens the file with `pyhornedowl.open_ontology`. `pyhornedowl`
+    is py-horned-owl, the library that reads OWL files. In RDF, `owl:equivalentClass` is used for classes and also for
+    datatypes, so the library looks up what the left side is. It finds no declaration, and raises `ValueError`. OWL_DSL
+    does nothing about the error, so the error ends the command.
+
+    Only the left side matters: the file opens if `:X` is declared, and not if only `:Y` is. OWL functional syntax is
+    not affected, because it names the kind of statement explicitly.
+
     ## What the test exercises
 
-    It runs ``lint_ontology`` on a Turtle file that says ``:X owl:equivalentClass :Y`` and declares neither class. It expects
-    exit status 0.
+    It runs `lint_ontology` on a Turtle file with that statement and no declaration of `:X` or `:Y`. It expects exit
+    status 0.
+
+    ## How the failure appears
+
+    You will not see the `ValueError` as the failure. The test runs the command through Click's `CliRunner`, a helper
+    that catches any error from the command and keeps it in `result.exception`. The test then fails at its last line,
+    with an `AssertionError` whose message contains the text of the `ValueError`:
+    `Unknown entity in equivalent class statement`. That text names the statement that could not be read, which is how
+    you know that `:X` is the problem.
 
     ## How to fix
 
-    py-horned-owl's RDF reader raises the error. In OWL_DSL, catch it where ontologies are opened, add the missing
-    ``owl:Class`` declarations to an rdflib graph, and open that. ``open_ontology`` accepts the text of an ontology as well
-    as a path. All seven calls to ``open_ontology`` need this, so one shared function is best. Let other errors through.
+    The defect is in how py-horned-owl reads the file. The fix belongs in OWL_DSL, where files are opened. When a file
+    is refused for this reason, open the same content with the missing declarations added:
+
+    * Catch only this error, and raise any other again. Otherwise, a file that is really broken will be reported
+      wrongly.
+    * rdflib can read the file. Declare both sides of each `owl:equivalentClass` statement as `owl:Class`, if they are
+      addresses (`URIRef`) and not blank nodes.
+    * `open_ontology` accepts the text of an ontology as well as a path, so no temporary file is needed.
+    * `open_ontology` is called in seven places, six in `cli.py` and one in `reasoner.py`, and all need this. One
+      shared function is best. Issue #4 needs a change in the same places.
 
     ## Debugging
 
-    The failure is in the test process: debug the pytest configuration for this test, with ``--runxfail`` under
-    *Additional Arguments*. ``tests/debug_cues/check_undeclared_equivalence.py`` re-checks every value below. Rerun until
-    it passes:
+    ### How to run it
+
+    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with
+    `--runxfail` under *Additional Arguments*, so that the `xfail` marker does not hide the failure. `pdb` cannot be
+    used inside `CliRunner`, because it captures the terminal. `tests/debug_cues/check_undeclared_equivalence.py`
+    checks the breakpoints below, and their main values, again. Rerun the test until it passes:
 
         until uv run pytest 'tests/test_unhandled_input.py::test_actions_open_an_ontology_with_an_equivalence_between_undeclared_classes' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
 
-    Breakpoints (lines as of 2026-12-28; search for the code shown if they have moved), both in ``src/owl_dsl/cli.py``,
-    ``main``:
+    ### Breakpoints
 
-    1. **The file is opened.** Line 418, ``onto = pyhornedowl.open_ontology(owl_url_or_path)``. No condition.
-       - ``action`` → ``'lint_ontology'``.
-       - ``open(owl_url_or_path).read().count('a owl:Class')`` → ``1``: only ``:A`` is declared.
-       - Stepping over the line raises ``ValueError`` (``Unknown entity in equivalent class statement``).
+    The line numbers are those of commit 89b6fdf. They move as you edit, so search for the code shown.
+
+    1. **The file is opened.** `src/owl_dsl/cli.py:418`, `main`, `onto = pyhornedowl.open_ontology(owl_url_or_path)`.
+       No condition. This line raises the error.
+       - `print(open(owl_url_or_path).read())` shows the file. `:X` and `:Y` occur only in the equivalence.
+       - `pyhornedowl.open_ontology(owl_url_or_path)` raises the `ValueError`. **This is the defect.** Evaluate the
+         call to see the error, because stepping over the line leaves `main` and goes into Click's code without showing
+         it. The value is the same after the fix, because the library has not changed.
        - After the fix: this line calls the shared function instead, and does not raise.
-    2. **The classes are listed.** Line 432, ``all_class_iris = set(onto.get_classes())``. Not reached now.
-       - After the fix: fires, and ``len(onto.get_classes())`` → ``3``.
+    2. **The failure is reported.** The last line of this test,
+       `assert result.exit_code == 0, str(result.exception)[:200]`. This line only shows the defect.
+       - `result.exception` is the `ValueError` from the first breakpoint now, and `None` after the fix.
+       - `result.exit_code` is `1` now, and `0` after the fix.
+    3. **The classes are listed.** `src/owl_dsl/cli.py:432`, `main`, `all_class_iris = set(onto.get_classes())`. Not
+       reached now.
+       - After the fix, `sorted(onto.get_classes())` holds the addresses of `A`, `X` and `Y`. If `Y` is missing, only
+         the left side was declared.
 
-    ## Layers
-
-    ``:X`` and ``:Y`` have no labels. Once the file opens, ``lint_ontology`` asks for their labels and aborts, so this test
-    also needs the fix for ``test_lint_reports_unlabelled_terms_without_a_terminal``. Make that fix first. To check this
-    fix alone, run the action ``list_ontologies`` on the file.
-
-    Replicating test: ``tests/test_unhandled_input.py::test_actions_open_an_ontology_with_an_equivalence_between_undeclared_classes``
+    Replicating test:
+    `tests/test_unhandled_input.py::test_actions_open_an_ontology_with_an_equivalence_between_undeclared_classes`
     """
     p = tmp_path / "undeclared.ttl"
     p.write_text(UNDECLARED)
@@ -499,7 +666,7 @@ def test_list_ontologies_reports_counts_and_prefixes(tmp_path):
     """
     `list_ontologies` crashes on every ontology: `'PrefixMapping' object has no attribute 'get_prefixes'`
 
-    **Severity:** Medium (the action cannot be used) · **Component:** `owl_dsl.cli` (`main`)
+    **Severity:** Medium (the action cannot be used) · **Component:** `owl_dsl.cli` (`main`) · **Issue:** #16
 
     ## Summary
 
@@ -541,11 +708,20 @@ def test_list_ontologies_reports_counts_and_prefixes(tmp_path):
 
     ## Root cause
 
-    `ontology.prefix_mapping` is a `PrefixMapping`. In py-horned-owl 2.0.0 it has no `get_prefixes` method.
+    A *prefix* is a short name for the start of an address, such as `rdfs:`. Line 408 of `src/owl_dsl/cli.py` asks the
+    ontology for its prefixes with `onto.prefix_mapping.get_prefixes().items()`. `prefix_mapping` is an object of
+    py-horned-owl's class `PrefixMapping`, and in version 2.0.0 that class has no method `get_prefixes`. The prefixes
+    are there; the code asks for them in the wrong way.
+
+    ## How the failure appears
+
+    The test runs the command through Click's `CliRunner`, a helper that normally catches the errors of a command. This
+    test sets `catch_exceptions=False`, so the `AttributeError` itself is the failure.
 
     ## How to fix
 
-    Iterate over the mapping itself. It yields pairs of a prefix and its namespace, so `dict()` accepts it.
+    The loop on line 408 must go over the mapping itself. It yields pairs of a prefix and its namespace, so `dict()`
+    accepts it.
 
     * The tempting fix is to call `.items()` on the mapping. It has no such method either.
     * The mapping is empty for Turtle and RDF/XML files, because py-horned-owl does not keep their prefixes. The action
@@ -553,22 +729,30 @@ def test_list_ontologies_reports_counts_and_prefixes(tmp_path):
 
     ## Debugging
 
-    The failure is in the test process: debug the pytest configuration for this test, with `--runxfail` under
-    *Additional Arguments*. The test calls the command through Click's `CliRunner`, which captures the terminal, so `pdb`
-    cannot be used inside it. `tests/debug_cues/check_list_ontologies_prefixes.py` runs the command directly instead, and
-    re-checks every value below. Rerun until it passes:
+    ### How to run it
+
+    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with
+    `--runxfail` under *Additional Arguments*, so that the `xfail` marker does not hide the failure. `pdb` cannot be
+    used inside `CliRunner`, because it captures the terminal. `tests/debug_cues/check_list_ontologies_prefixes.py`
+    checks the breakpoints below, and their main values, again. Rerun the test until it passes:
 
         until uv run pytest 'tests/test_unhandled_input.py::test_list_ontologies_reports_counts_and_prefixes' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
 
-    Breakpoint (line as of commit 3dd653a; search for the code shown if it has moved):
+    ### Breakpoints
 
-    1. **The prefixes are read.** `src/owl_dsl/cli.py:408`, `main`,
-       `for p, ns in onto.prefix_mapping.get_prefixes().items():`. No condition.
-       - `num_classes` → `2`: the ontology is open, and the counts are ready.
-       - `hasattr(onto.prefix_mapping, 'get_prefixes')` → `False`.
-       - `len(list(onto.prefix_mapping))` → `2`: the prefixes are there.
-       - Stepping over the line raises `AttributeError`.
-       - After the fix: may still fire, but does not raise.
+    The line numbers are those of commit 89b6fdf. They move as you edit, so search for the code shown. Both are in
+    `src/owl_dsl/cli.py`, `main`.
+
+    1. **The prefixes are read.** Line 408, `for p, ns in onto.prefix_mapping.get_prefixes().items():`. No condition.
+       - `(num_classes, num_obj_props, num_data_props)` is `(2, 1, 0)`: opening and counting work, and only the
+         prefixes fail.
+       - `hasattr(onto.prefix_mapping, 'get_prefixes')` is `False`. **This is the defect**: the line calls that method.
+       - `list(onto.prefix_mapping)` holds two pairs, for the empty prefix and for `rdfs`. The mapping can be looped
+         over, and gives what the loop needs.
+       - Stepping over the line raises the `AttributeError`.
+       - After the fix: still stops, with the same values, but does not raise.
+    2. **The result is printed.** Line 410, `print(f"Ontology: {owl_url_or_path}")`. Not reached now.
+       - After the fix, `prefixes` holds both prefixes with their namespaces.
 
     Replicating test: `tests/test_unhandled_input.py::test_list_ontologies_reports_counts_and_prefixes`
     """
