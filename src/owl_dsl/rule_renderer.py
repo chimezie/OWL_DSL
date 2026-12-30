@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from fuxi.Rete.BuiltinPredicates import LOG_NS, MATH_NS, STRING_NS, Expression
+from fuxi.Rete.RuleStore import N3Builtin
 from pyhornedowl import PyIndexedOntology
 from rdflib import RDF, RDFS, URIRef, Variable
 
@@ -19,6 +21,102 @@ from fuxi.Horn.PositiveConditions import And, Uniterm
 from owl_dsl import prefix_with_indefinite_article, pretty_print_list
 from owl_dsl.renderer import CNLRenderer, RDFS_LABEL
 from rdflib.term import Literal
+
+# The words for each N3 built-in in FuXi's ``FILTERS`` (``fuxi.Rete.BuiltinPredicates``). As in the ``OWL_DSL_000001``
+# templates, ``{}`` stands for the object, and the subject goes before the phrase: "?v" + "is at least 3".
+# For the meaning of each, see https://w3c-cg.github.io/N3/reports/20230703/builtins.html
+N3_BUILTIN_PHRASES: dict[URIRef, str] = {
+    # log: whether two terms are the same term. The values are not compared, so 1 and 1.0 are different
+    LOG_NS.equalTo: "is the same as {}",
+    LOG_NS.notEqualTo: "is not the same as {}",
+    # math: comparisons of numbers
+    MATH_NS.equalTo: "is equal to {}",
+    MATH_NS.notEqualTo: "is not equal to {}",
+    MATH_NS.greaterThan: "is greater than {}",
+    MATH_NS.notGreaterThan: "is at most {}",
+    MATH_NS.lessThan: "is less than {}",
+    MATH_NS.notLessThan: "is at least {}",
+    # string: comparisons of text
+    STRING_NS.contains: "contains the text {}",
+    STRING_NS.containsIgnoringCase: "contains the text {} regardless of capitalization",
+    STRING_NS.startsWith: "starts with the text {}",
+    STRING_NS.endsWith: "ends with the text {}",
+    STRING_NS.equalIgnoringCase: "is the same text as {} regardless of capitalization",
+    STRING_NS.notEqualIgnoringCase: "differs from the text {} in more than capitalization",
+    STRING_NS.matches: "matches the pattern {}",  # a regular expression, which may match any part of the text
+    STRING_NS.notMatches: "does not match the pattern {}",
+    # string: order. It follows the character codes, so every capital letter comes before every lowercase one
+    STRING_NS.greaterThan: "comes after {} in alphabetical order",
+    STRING_NS.notGreaterThan: "does not come after {} in alphabetical order",
+    STRING_NS.lessThan: "comes before {} in alphabetical order",
+    STRING_NS.notLessThan: "does not come before {} in alphabetical order",
+}
+
+# The words for each calculation in FuXi's ``FUNCTIONS``. A calculation stands in place of one side of a built-in, so each
+# phrase reads as a noun: "?v is at least" + "the sum of ?w and 5". ``{0}`` and ``{1}`` are the arguments of a calculation
+# that takes two, and ``{all}`` is the list of them, for a calculation that takes any number
+N3_FUNCTION_PHRASES: dict[URIRef, str] = {
+    MATH_NS.sum: "the sum of {all}",
+    MATH_NS.difference: "the result of subtracting {1} from {0}",
+    MATH_NS.product: "the product of {all}",
+    MATH_NS.quotient: "the result of dividing {0} by {1}",
+    MATH_NS.integerQuotient: "the rounded-down result of dividing {0} by {1}",
+    MATH_NS.remainder: "the remainder of dividing {0} by {1}",
+}
+
+
+def n3_builtin_phrase(operator: URIRef) -> str:
+    """Return the phrase template of an N3 built-in, with ``{}`` in place of its object.
+
+    Args:
+        operator: IRI of the built-in, which FuXi keeps in ``N3Builtin.uri``.
+
+    Returns:
+        The template from :data:`N3_BUILTIN_PHRASES`.
+
+    Raises:
+        NotImplementedError: If the built-in has no phrase.
+
+    Examples:
+        >>> n3_builtin_phrase(MATH_NS.notLessThan).format("?w")
+        'is at least ?w'
+    """
+    try:
+        return N3_BUILTIN_PHRASES[operator]
+    except KeyError:
+        raise NotImplementedError(
+            f"The N3 built-in {operator} has no phrase. Add one to N3_BUILTIN_PHRASES."
+        ) from None
+
+
+def n3_function_phrase(function: URIRef, arguments: list[str]) -> str:
+    """Return the words for an N3 calculation, with its arguments filled in.
+
+    Args:
+        function: IRI of the calculation, which FuXi keeps in ``Expression.function``.
+        arguments: The text of each argument, in the order of ``Expression.args``.
+
+    Returns:
+        The phrase from :data:`N3_FUNCTION_PHRASES`, with the arguments in their places.
+
+    Raises:
+        NotImplementedError: If the calculation has no phrase.
+
+    Examples:
+        >>> n3_function_phrase(MATH_NS.sum, ["?w", "5"])
+        'the sum of ?w and 5'
+        >>> n3_function_phrase(MATH_NS.difference, ["?w", "5"])
+        'the result of subtracting 5 from ?w'
+    """
+    try:
+        phrase = N3_FUNCTION_PHRASES[function]
+    except KeyError:
+        raise NotImplementedError(
+            f"The N3 calculation {function} has no phrase. Add one to N3_FUNCTION_PHRASES."
+        ) from None
+    return phrase.format(
+        *arguments, all=pretty_print_list(arguments, and_char=", and ")
+    )
 
 
 class RuleRenderer(CNLRenderer):
@@ -152,6 +250,7 @@ class RuleRenderer(CNLRenderer):
         body_is_conjunction: bool = False,
         body_variables: list[Variable] | None = None,
         rendering_body: bool = False,
+        in_conjunction: bool = False,
     ) -> str:
         """Recursively render one component of a Horn rule body or head.
 
@@ -159,8 +258,9 @@ class RuleRenderer(CNLRenderer):
 
         **Single Uniterm** — a triple pattern ``(subject, predicate, object)``:
 
-        * ``rdf:type`` predicate → class membership.  Body position: ``"Every
-          <label>"``.  Head position: ``"a(n) <label>"``.
+        * ``rdf:type`` predicate → class membership.  As the whole body:
+          ``"Every <label>"``.  In a head, or as one of several conditions
+          (``in_conjunction``): ``"?x is a(n) <label>"``.
         * Other predicate → property assertion.  The registered CNL template for
           the predicate (index 0, singular form) is filled with the rendered
           object term.  When ``body_is_conjunction`` is ``False`` (universal
@@ -184,6 +284,12 @@ class RuleRenderer(CNLRenderer):
             rendering_body: ``True`` when rendering the body fragment; affects
                 whether class-membership Uniterms emit ``"Every …"`` vs.
                 ``"a(n) …"``.
+            in_conjunction: ``True`` when *rule_component* is a member of an
+                ``And``, rather than the whole body or head.  A class
+                membership in a body is then worded ``"?x is a(n) …"``, because
+                ``"Every …"`` is right only when it is the whole body.  Unlike
+                ``body_is_conjunction``, which tells the head about the body,
+                this describes the component itself.
 
         Returns:
             The rendered phrase fragment (no trailing punctuation).
@@ -198,7 +304,7 @@ class RuleRenderer(CNLRenderer):
             object_term = rule_component.arg[-1]
             if self.is_class_membership_uniterm(rule_component):
                 class_label = self.get_term_label(object_term)
-                if rendering_body:
+                if rendering_body and not in_conjunction:
                     # Universal antecedent: "Every <C>"
                     return f"Every {class_label}"
                 else:
@@ -235,6 +341,17 @@ class RuleRenderer(CNLRenderer):
                 else:
                     term_label = self.render_condition_argument(object_term)
                     return custom_phrases[0].format(term_label)
+        elif isinstance(rule_component, N3Builtin):
+            if rule_component.uri not in N3_BUILTIN_PHRASES:
+                raise NotImplementedError(
+                    f"Unsupported builtin operator: {rule_component.uri}"
+                )
+            built_in_phrase = (
+                f"{self.render_condition_argument(rule_component.argument)} "
+                f"{N3_BUILTIN_PHRASES[rule_component.uri].format(
+                        self.render_condition_argument(rule_component.result))}"
+            )
+            return built_in_phrase
 
         elif isinstance(rule_component, And):
             fragments: list[str] = []
@@ -242,7 +359,12 @@ class RuleRenderer(CNLRenderer):
 
             # Pre-render all items once; pairs of (rendered string, original Uniterm)
             items = [
-                (self.render_rule_component(i, rendering_body=rendering_body), i)
+                (
+                    self.render_rule_component(
+                        i, rendering_body=rendering_body, in_conjunction=True
+                    ),
+                    i,
+                )
                 for i in rule_component
             ]
 
@@ -253,13 +375,14 @@ class RuleRenderer(CNLRenderer):
                 # Collect variables in this condition that also appear in a class-membership Uniterm
                 vars: list[Variable] = []
                 class_instance_variables: dict[Variable, Uniterm] = {}
-                for var in [i for i in condition.arg if isinstance(i, Variable)]:
+                for var in [i for i in condition.variables]:
                     for component in [
                         i
                         for i in rule_component
                         if i != condition
                         and isinstance(i, Uniterm)
                         and self.is_class_membership_uniterm(i)
+                        and var in i.variables
                     ]:
                         # Insert the class-membership fragment immediately before this property fragment
                         class_instance_variables[var] = component
@@ -268,33 +391,20 @@ class RuleRenderer(CNLRenderer):
 
                 if any(var in class_instance_variables for var in vars):
                     # Emit each class-membership fragment once, then the current property fragment
-                    seen_components: set[int] = set()
                     for var in vars:
                         if var in class_instance_variables:
                             membership_component = class_instance_variables[var]
-                            if id(membership_component) not in seen_components:
+                            if id(membership_component) not in processed_conditions:
                                 membership_string = next(
                                     s for s, c in items if c is membership_component
                                 )
                                 fragments.append(membership_string)
                                 processed_conditions.add(id(membership_component))
-                                seen_components.add(id(membership_component))
                     fragments.append(rule_string)
                 else:
                     # No class-membership context;
-                    return pretty_print_list([i[0] for i in items], and_char=", and ")
-                    subject, object_ = condition.arg
-                    custom_phrases = self.relevant_role_restriction_cnl_phrasing.get(
-                        condition.op
-                    )
-                    if custom_phrases is None:
-                        prop_label = self.get_term_label(condition.op)
-                        custom_phrases = (f"has {{}} as their {prop_label}",)
-                    object_term = self.render_condition_argument(object_)
-                    subject_term = self.render_condition_argument(subject)
-                    fragments.append(
-                        f"{subject_term} {custom_phrases[0].format(object_term)}"
-                    )
+                    fragments.append(rule_string)
+                processed_conditions.add(id(condition))
 
             return pretty_print_list(fragments, and_char=", and ")
 
@@ -347,11 +457,18 @@ class RuleRenderer(CNLRenderer):
             '?x'
         """
         return (
-            f"?{object_term}"
-            if isinstance(object_term, Variable)
+            n3_function_phrase(
+                object_term.function,
+                [self.render_condition_argument(arg) for arg in object_term.args],
+            )
+            if isinstance(object_term, Expression)
             else (
-                f"'{str(object_term)}'"
-                if isinstance(object_term, Literal)
-                else self.get_term_label(object_term)
+                f"?{object_term}"
+                if isinstance(object_term, Variable)
+                else (
+                    f"'{str(object_term)}'"
+                    if isinstance(object_term, Literal)
+                    else self.get_term_label(object_term)
+                )
             )
         )

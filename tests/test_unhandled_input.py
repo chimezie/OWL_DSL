@@ -1,19 +1,17 @@
 """
-Replicating tests for valid input that OWL_DSL does not handle (2026-12-11 to 2026-12-28)
+Regression tests for valid input that OWL_DSL did not handle (2026-12-11 to 2026-12-30)
 
-Each test gives OWL_DSL an ontology or a rule that is correct, but that it cannot process: rule bodies with built-ins or
-with mixed conditions, terms without labels, and classes without declarations.
+Each test gives OWL_DSL an ontology or a rule that is correct, but that it could not process: rule bodies with built-ins
+or with mixed conditions, terms without labels, and classes without declarations. The ``control`` tests cover similar
+input that always worked. All ontologies and rules here are synthetic.
 
-Each ``xfail(strict=True)`` test states the correct behaviour and currently fails. When a defect is fixed, the test passes,
-strict mode reports that as a failure, and the marker is removed. The other tests pass, and guard the defects that are
-fixed; the ``control`` tests must also still pass after the remaining fixes. All ontologies and rules here are synthetic.
 The tests cover these GitHub issues:
 
 * Issue #6 (fixed): the two lint tests.
 * Issue #7 (fixed): ``test_actions_open_an_ontology_with_an_equivalence_between_undeclared_classes``, which expects
   ``PyHornedOWLImportClosureException``. The tests of ``PyHornedOWLUndeclaredPropertyException`` cover the same limit for
   properties. Issue #22 tracks both.
-* Issue #8 (open): the three built-in tests and the conjunction test.
+* Issue #8 (fixed): the three built-in tests, the calculation test and the conjunction test.
 * Issue #16 (fixed): ``test_list_ontologies_reports_counts_and_prefixes``.
 """
 
@@ -72,23 +70,18 @@ def test_control_plain_conjunctive_rule_renders():
     assert sentence.startswith("If ") and "then" in sentence
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=TypeError,
-    reason="a built-in with variable arguments raises TypeError",
-)
 def test_builtin_with_variable_arguments_renders():
     """
-    `RuleRenderer` raises `TypeError` for a rule body with a built-in between two variables
+    `RuleRenderer` raised `TypeError` for a rule body with a built-in between two variables
 
-    **Issue:** #8
+    **Issue:** #8 (fixed)
 
-    ## What is wrong
+    ## What was wrong
 
-    A rule with three or more conditions, one of them a comparison such as "?v is not less than ?w", cannot be worded.
-    The renderer raises `TypeError: sequence item 1: expected str instance, NoneType found`.
+    A rule with three or more conditions, one of them a comparison such as "?v is at least ?w", could not be worded. The
+    renderer raised `TypeError: sequence item 1: expected str instance, NoneType found`.
 
-    ## Why it happens
+    ## Why it happened
 
     A *rule* such as `{ ?x a :Heart } => { ?x a :Organ }` has a *body*, the conditions before the arrow, and a *head*,
     the conclusion after it. The library FuXi reads the rule, and `RuleRenderer` words it: `render_rule_component`
@@ -97,61 +90,13 @@ def test_builtin_with_variable_arguments_renders():
     FuXi gives a single statement as a `Uniterm`, several statements together as an `And`, and a comparison, such as
     `?v math:notLessThan 3`, as an `N3Builtin`. Such a comparison is called a *built-in*.
 
-    `render_rule_component` has a branch for `Uniterm` and one for `And`, and none for `N3Builtin`. For a built-in, it
-    reaches its end without a `return`, so Python returns `None`. The `And` branch then joins the texts of all
-    conditions, and `str.join` does not accept `None`. The `TypeError` is therefore only the consequence. The missing
-    branch is the defect.
+    `render_rule_component` had a branch for `Uniterm` and one for `And`, and none for `N3Builtin`. For a built-in, it
+    reached its end without a `return`, so Python returned `None`. The `And` branch then joined the texts of all
+    conditions, and `str.join` does not accept `None`.
 
     ## What the test exercises
 
     It renders a rule with two property conditions and `?v math:notLessThan ?w`. It expects a sentence without `None`.
-
-    ## How the failure appears
-
-    The test calls the renderer directly, so an error in the renderer is the test's failure. The message mentions a
-    "sequence item" because `join` found the `None` in the list of texts.
-
-    ## How to fix
-
-    Give `N3Builtin` a branch of its own in `render_rule_component`, before the one for `And`. It must return words for
-    the comparison, such as "?v is not less than ?w". The operator is in `uri`, and the two sides are in `argument` and
-    `result`. Decide what an operator without words should produce: its name, or an error, but not `None`.
-
-    ## Debugging
-
-    ### How to run it
-
-    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with `--runxfail`
-    under *Additional Arguments*, so that the `xfail` marker does not hide the failure. Rerun the test until it passes:
-
-        until uv run pytest 'tests/test_unhandled_input.py::test_builtin_with_variable_arguments_renders' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
-
-    ### Breakpoints
-
-    The line numbers are those of commit 89b6fdf. They move as you edit, so search for the code shown. Both are in
-    `src/owl_dsl/rule_renderer.py`, `render_rule_component`.
-
-    1. **No branch matches the built-in.** Line 239, `elif isinstance(rule_component, And):`. Condition:
-       `type(rule_component).__name__ == 'N3Builtin'`. The method is called for the built-in, and this is the last kind
-       that it knows.
-       - `rule_component` is `math:notLessThan(?v, ?w)`, the comparison to be worded.
-       - `str(rule_component.uri)` ends in `#notLessThan`. This is the operator that needs words.
-       - `rule_component.argument` and `rule_component.result` are the variables `v` and `w`.
-       - Step over the line. The method ends, and you are back in the caller with `None`. **This is the defect.**
-       - After the fix: no longer stops, if the new branch comes before this line.
-    2. **The missing text causes the error.** Line 285,
-       `return pretty_print_list([i[0] for i in items], and_char=", and ")`. No condition.
-       - `[text for text, _ in items]` is `['?x has the number ?v', '?x starts on ?w', None]` now. After the fix, the
-         third text is a phrase, such as `'?v is not less than ?w'`.
-       - Stepping over the line raises the `TypeError`.
-       - After the fix: still stops, unless you also rework the `And` branch.
-
-    ## Layers
-
-    If a property comes before a class membership in the body, another error comes first:
-    `test_builtin_after_a_property_and_a_class_membership_renders`.
-
-    Replicating test: `tests/test_unhandled_input.py::test_builtin_with_variable_arguments_renders`
     """
     (sentence,) = render(
         HEAD
@@ -160,75 +105,26 @@ def test_builtin_with_variable_arguments_renders():
     assert "None" not in sentence
 
 
-@pytest.mark.xfail(
-    strict=True, reason="a built-in with a literal argument renders as 'None'"
-)
 def test_builtin_with_literal_argument_does_not_render_none():
     """
-    `RuleRenderer` words a built-in with a literal argument as `None`
+    `RuleRenderer` worded a built-in with a literal argument as `None`
 
-    **Issue:** #8
+    **Issue:** #8 (fixed)
 
-    ## What is wrong
+    ## What was wrong
 
-    The rule "if ?x has the number ?v, and ?v is not less than 3, then ?x is part of ?v" is worded "If ?x has the
-    number ?v and None, then ?x is part of ?v." The comparison is lost, and no error is raised.
+    The rule "if ?x has the number ?v, and ?v is at least 3, then ?x is part of ?v" was worded "If ?x has the number ?v
+    and None, then ?x is part of ?v." The comparison was lost, and no error was raised.
 
-    ## Why it happens
+    ## Why it happened
 
-    A *rule* such as `{ ?x a :Heart } => { ?x a :Organ }` has a *body*, the conditions before the arrow, and a *head*,
-    the conclusion after it. The library FuXi reads the rule, and `RuleRenderer` words it: `render_rule_component`
-    words one part at a time, and `render_rule` joins the text of the body and the text of the head into a sentence.
-
-    FuXi gives a single statement as a `Uniterm`, several statements together as an `And`, and a comparison, such as
-    `?v math:notLessThan 3`, as an `N3Builtin`. Such a comparison is called a *built-in*.
-
-    `render_rule_component` has no branch for `N3Builtin`, so it returns `None`, as in
-    `test_builtin_with_variable_arguments_renders`. The result differs because this rule has only two conditions.
-    `pretty_print_list` joins two texts with `str.format`, which turns `None` into the word "None", and three or more
-    with `str.join`, which raises an error.
+    The cause is that of `test_builtin_with_variable_arguments_renders`: a comparison had no text, and gave `None`. The
+    result differed because this rule has only two conditions. `pretty_print_list` joins two texts with `str.format`,
+    which turns `None` into the word "None", and three or more with `str.join`, which raises an error.
 
     ## What the test exercises
 
     It renders a rule with one property condition and `?v math:notLessThan 3`. It expects a sentence without `None`.
-
-    ## How the failure appears
-
-    The test fails with an `AssertionError` that shows the sentence with "None" in it.
-
-    ## How to fix
-
-    The new branch for `N3Builtin` corrects this too. One side of the comparison is a value here, and not a variable.
-    The existing method `render_condition_argument` puts values in quotation marks (`'3'`). Decide whether you want
-    that for numbers.
-
-    ## Debugging
-
-    ### How to run it
-
-    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with `--runxfail`
-    under *Additional Arguments*, so that the `xfail` marker does not hide the failure. Rerun the test until it passes:
-
-        until uv run pytest 'tests/test_unhandled_input.py::test_builtin_with_literal_argument_does_not_render_none' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
-
-    ### Breakpoints
-
-    The line numbers are those of commit 89b6fdf. They move as you edit, so search for the code shown. Both are in
-    `src/owl_dsl/rule_renderer.py`.
-
-    1. **No branch matches the built-in.** Line 239, `render_rule_component`, `elif isinstance(rule_component, And):`.
-       Condition: `type(rule_component).__name__ == 'N3Builtin'`.
-       - `rule_component.result` is the literal `3`, which must appear in the sentence.
-       - `self.render_condition_argument(rule_component.result)` is `"'3'"`, the wording with quotation marks.
-       - Step over the line. The method ends, and returns `None` to the caller. **This is the defect.**
-       - After the fix: no longer stops, if the new branch comes before this line.
-    2. **The finished body.** Line 111, `render_rule`, `if body.startswith("Every ")`. No condition. This line only
-       shows the defect.
-       - `body` is `'?x has the number ?v and None'` now. After the fix, it ends in a phrase, such as
-         `"?v is not less than '3'"`.
-       - After the fix: still stops.
-
-    Replicating test: `tests/test_unhandled_input.py::test_builtin_with_literal_argument_does_not_render_none`
     """
     (sentence,) = render(
         HEAD + "{ ?x :n ?v . ?v math:notLessThan 3 } => { ?x :partOf ?v } ."
@@ -236,80 +132,34 @@ def test_builtin_with_literal_argument_does_not_render_none():
     assert "None" not in sentence
 
 
-@pytest.mark.xfail(
-    strict=True, reason="a conjunctive body with a class-membership atom is garbled"
-)
 def test_conjunctive_body_with_class_membership_atom():
     """
-    `RuleRenderer` garbles a rule body that mixes a class membership with a property
+    `RuleRenderer` garbled a rule body that mixes a class membership with a property
 
-    **Issue:** #8
+    **Issue:** #8 (fixed)
 
-    ## What is wrong
+    ## What was wrong
 
-    The rule "if ?v is a visit and ?v starts on ?d, then ?v is part of ?d" is worded "Every visit and ?v starts on ?d
-    ?v is part of ?d." It has the wrong beginning, and no "If ..., then ...".
+    The rule "if ?v is a visit and ?v starts on ?d, then ?v is part of ?d" was worded "Every visit and ?v starts on ?d
+    ?v is part of ?d." It had the wrong beginning, and no "If ..., then ...".
 
-    ## Why it happens
+    ## Why it happened
 
     A *rule* such as `{ ?x a :Heart } => { ?x a :Organ }` has a *body*, the conditions before the arrow, and a *head*,
     the conclusion after it. The library FuXi reads the rule, and `RuleRenderer` words it: `render_rule_component`
     words one part at a time, and `render_rule` joins the text of the body and the text of the head into a sentence.
 
     There are two forms of sentence. If the only condition is a *class membership*, such as `?v a :Visit`, the sentence
-    is "Every visit ...". Otherwise it is "If ..., then ...". Two places in `src/owl_dsl/rule_renderer.py` go wrong
-    together:
+    is "Every visit ...". Otherwise it is "If ..., then ...".
 
-    * `render_rule_component` words every class membership in a body as "Every visit" (line 203). That is right only if
-      it is the whole body. The line cannot tell, because the branch for several conditions (`And`) calls the method
-      for each condition without saying that it is one of several. This is the defect.
-    * `render_rule` looks at the first word of the body to choose the form (line 111). It finds "Every", and chooses
-      wrongly. This is the consequence.
+    `render_rule_component` worded every class membership in a body as "Every visit", even when it was one of several
+    conditions. `render_rule` looks at the first word of the body to choose the form of the sentence. It found "Every",
+    and chose wrongly.
 
     ## What the test exercises
 
     It renders `{ ?v a :Visit . ?v :startsOn ?d } => { ?v :partOf ?d }`, and expects the form "If ..., then ...".
-
-    ## How the failure appears
-
-    The test fails with an `AssertionError` that shows the garbled sentence.
-
-    ## How to fix
-
-    A class membership must be worded "?v is a visit" when it is one of several conditions, and "Every visit" when it
-    is the whole body. The `And` branch knows which case it is, so it can tell the method that it calls. The form of
-    the sentence is then right without a change to `render_rule`.
-
-    The tempting fix is to remove "Every" from line 203 altogether. That breaks rules with a single class membership;
-    `test_rule_rendering` in `tests/test_introspective_rule_rendering.py` guards against it.
-
-    ## Debugging
-
-    ### How to run it
-
-    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with `--runxfail`
-    under *Additional Arguments*, so that the `xfail` marker does not hide the failure. Rerun the test until it passes:
-
-        until uv run pytest 'tests/test_unhandled_input.py::test_conjunctive_body_with_class_membership_atom' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
-
-    ### Breakpoints
-
-    The line numbers are those of commit 89b6fdf. They move as you edit, so search for the code shown. Both are in
-    `src/owl_dsl/rule_renderer.py`.
-
-    1. **The membership is worded as if it were the whole body.** Line 203, `render_rule_component`,
-       `return f"Every {class_label}"`. No condition.
-       - `class_label` is `'visit'`: the condition `?v a :Visit` is being worded.
-       - `rendering_body` is `True`. That is all that the line knows about where it is.
-       - Select the calling frame in the *Frames* list. It is the same method, in its `And` branch. **This is the
-         defect**: the line would need to know that.
-       - After the fix: no longer stops for this rule. It must still stop for a body with a single class membership.
-    2. **The form of the sentence is chosen.** Line 111, `render_rule`, `if body.startswith("Every ")`. No condition.
-       - `body` is `'Every visit and ?v starts on ?d'` now, and `'?v is a visit and ?v starts on ?d'` after the fix.
-       - `body.startswith("Every ")` is `True` now, so the form without "If" is chosen. It is `False` after the fix.
-       - After the fix: still stops.
-
-    Replicating test: `tests/test_unhandled_input.py::test_conjunctive_body_with_class_membership_atom`
+    `test_rule_rendering` in `tests/test_introspective_rule_rendering.py` covers the other form.
     """
     (sentence,) = render(
         HEAD + "{ ?v a :Visit . ?v :startsOn ?d } => { ?v :partOf ?d } ."
@@ -317,85 +167,31 @@ def test_conjunctive_body_with_class_membership_atom():
     assert sentence.startswith("If ") and ", then " in sentence
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AttributeError,
-    reason="a built-in after a property and a class membership raises AttributeError",
-)
 def test_builtin_after_a_property_and_a_class_membership_renders():
     """
-    `RuleRenderer` raises `AttributeError` for a built-in in a body with a property and then a class membership
+    `RuleRenderer` raised `AttributeError` for a built-in in a body with a property and then a class membership
 
-    **Issue:** #8
+    **Issue:** #8 (fixed)
 
-    ## What is wrong
+    ## What was wrong
 
-    A rule with a property, a class membership and a comparison, in this order, cannot be worded. The renderer raises
+    A rule with a property, a class membership and a comparison, in this order, could not be worded. The renderer raised
     `AttributeError: 'N3Builtin' object has no attribute 'arg'`.
 
-    ## Why it happens
+    ## Why it happened
 
-    A *rule* such as `{ ?x a :Heart } => { ?x a :Organ }` has a *body*, the conditions before the arrow, and a *head*,
-    the conclusion after it. The library FuXi reads the rule, and `RuleRenderer` words it: `render_rule_component`
-    words one part at a time, and `render_rule` joins the text of the body and the text of the head into a sentence.
+    FuXi, the library that reads the rule, gives a comparison (a *built-in*) as an `N3Builtin`, and the other conditions
+    as `Uniterm` objects. When a body has several conditions, `render_rule_component` goes through them in a loop, to
+    put a class membership just before the condition that uses the same variable. To find the variables of a condition,
+    the loop read `condition.arg`. That is where a `Uniterm` keeps its two sides, but an `N3Builtin` has no `arg`.
 
-    FuXi gives a single statement as a `Uniterm`, several statements together as an `And`, and a comparison, such as
-    `?v math:notLessThan 3`, as an `N3Builtin`. Such a comparison is called a *built-in*.
-
-    In the `And` branch of `render_rule_component`, a loop goes through the conditions. Its purpose is to put a class
-    membership just before the property that uses the same variable. To find the variables of a condition, it reads
-    `condition.arg`. That is where a `Uniterm` keeps its two sides, but an `N3Builtin` keeps them in `argument` and
-    `result`, and its variables in `variables`. The loop was written for `Uniterm` only, and that is the defect.
-
-    The order matters. If the first condition is a property that shares no variable with a class membership, the loop
-    returns at line 285, before it reaches the built-in. That is why the other tests for built-ins do not show this
-    error.
+    The order mattered. If the first condition was a property without a class membership to go with it, the loop ended
+    before it reached the built-in. The other tests for built-ins therefore did not show this error.
 
     ## What the test exercises
 
     It renders `{ ?v :n ?d . ?v a :Visit . ?d math:notLessThan 3 } => { ?v :partOf ?d }`. It expects the form "If ...",
     with the class and the number in it, and neither `None` nor "Every".
-
-    ## How the failure appears
-
-    The test calls the renderer directly, so an error in the renderer is the test's failure.
-
-    ## How to fix
-
-    The `And` branch must be able to word every kind of condition. Either let the loop deal with both kinds, or do
-    without it: a sentence that lists the conditions in their own order is also right.
-
-    ## Debugging
-
-    ### How to run it
-
-    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with `--runxfail`
-    under *Additional Arguments*, so that the `xfail` marker does not hide the failure. Rerun the test until it passes:
-
-        until uv run pytest 'tests/test_unhandled_input.py::test_builtin_after_a_property_and_a_class_membership_renders' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
-
-    ### Breakpoint
-
-    The line numbers are those of commit 89b6fdf. They move as you edit, so search for the code shown.
-
-    1. **The built-in has no** `arg`. `src/owl_dsl/rule_renderer.py:256`, `render_rule_component`,
-       `for var in [i for i in condition.arg if isinstance(i, Variable)]:`. Condition:
-       `type(condition).__name__ == 'N3Builtin'`.
-       - `hasattr(condition, 'arg')` is `False`, and this line reads `condition.arg`. **This is the defect.**
-       - `condition.variables` holds the variable `d`, which the loop is looking for.
-       - `[text for text, _ in items]` is `['?v has the number ?d', 'Every visit', None]`. These are the texts of the
-         three conditions. The second and third are wrong for other reasons, given under "Layers".
-       - Stepping over the line raises the `AttributeError`.
-       - After the fix: may still stop, depending on the fix, but does not raise.
-
-    ## Layers
-
-    This test passes last. With this error fixed, two others remain in the sentence:
-
-    1. `None`, the cause of `test_builtin_with_literal_argument_does_not_render_none`.
-    2. "Every visit", the cause of `test_conjunctive_body_with_class_membership_atom`.
-
-    Replicating test: `tests/test_unhandled_input.py::test_builtin_after_a_property_and_a_class_membership_renders`
     """
     (sentence,) = render(
         HEAD
@@ -403,6 +199,40 @@ def test_builtin_after_a_property_and_a_class_membership_renders():
     )
     assert sentence.startswith("If ") and "visit" in sentence and "3" in sentence
     assert "None" not in sentence and "Every" not in sentence
+
+
+def test_a_calculation_in_a_builtin_is_worded():
+    """
+    `RuleRenderer` worded a calculation in a rule as code, such as `sum(w, 5)`
+
+    **Issue:** #8 (fixed)
+
+    ## What was wrong
+
+    A rule can compare a value with the result of a calculation: "if ?v is at least the sum of ?w and 5, then ...". The
+    calculation was worded as `sum(w, 5)`, which a domain expert cannot be expected to read.
+
+    ## Why it happened
+
+    In N3, a calculation is written as a condition of its own, `(?w 5) math:sum ?t`, which names its result `?t`. FuXi,
+    the library that reads the rule, does not keep it as a condition. It puts the calculation in the place of `?t`,
+    inside the comparison, as an `Expression`.
+
+    `render_condition_argument` words each side of a comparison. It knew variables and values, and took everything else
+    for the address (IRI) of something in the ontology. An `Expression` is also a string, `...swap/math#sum(w, 5)`, so
+    the method found no label for it, and returned the part after the `#`.
+
+    ## What the test exercises
+
+    It renders a rule in which `?v` is at least the sum of `?w` and 5. It expects a sentence that names both arguments
+    of the sum, and does not contain `sum(`. It does not require a particular wording.
+    """
+    (sentence,) = render(
+        HEAD
+        + "{ ?x :n ?v . ?x :startsOn ?w . (?w 5) math:sum ?t . ?v math:notLessThan ?t } => { ?x :partOf ?v } ."
+    )
+    assert sentence.startswith("If ") and "None" not in sentence
+    assert "sum(" not in sentence and "?w" in sentence and "5" in sentence
 
 
 UNLABELLED = """@prefix owl: <http://www.w3.org/2002/07/owl#> .
