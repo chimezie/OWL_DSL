@@ -11,6 +11,9 @@ after the fixes. All ontologies and rules here are synthetic. The tests cover th
 * Issue #6: the two failing lint tests.
 * Issue #7: ``test_actions_open_an_ontology_with_an_equivalence_between_undeclared_classes``.
 * Issue #8: the three built-in tests and the conjunction test.
+
+``test_list_ontologies_reports_counts_and_prefixes`` covers a defect without an issue yet: the action crashes on every
+ontology.
 """
 
 from __future__ import annotations
@@ -475,3 +478,121 @@ def test_actions_open_an_ontology_with_an_equivalence_between_undeclared_classes
     p.write_text(UNDECLARED)
     result = lint(p)
     assert result.exit_code == 0, str(result.exception)[:200]
+
+
+PREFIXED_OFN = """Prefix(:=<http://example.org/onto#>)
+Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)
+Ontology(<http://example.org/onto>
+Declaration(Class(:A))
+Declaration(Class(:B))
+Declaration(ObjectProperty(:partOf))
+)
+"""
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AttributeError,
+    reason="list_ontologies calls get_prefixes(), which py-horned-owl does not have",
+)
+def test_list_ontologies_reports_counts_and_prefixes(tmp_path):
+    """
+    `list_ontologies` crashes on every ontology: `'PrefixMapping' object has no attribute 'get_prefixes'`
+
+    **Severity:** Medium (the action cannot be used) · **Component:** `owl_dsl.cli` (`main`)
+
+    ## Summary
+
+    The action opens the ontology and counts its classes and properties, and then crashes before it prints anything. It
+    calls a method that py-horned-owl does not have.
+
+    ## Steps to reproduce
+
+    Save this as `onto.ofn`:
+
+    ```
+    Prefix(:=<http://example.org/onto#>)
+    Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)
+    Ontology(<http://example.org/onto>
+    Declaration(Class(:A))
+    Declaration(Class(:B))
+    Declaration(ObjectProperty(:partOf))
+    )
+    ```
+    ```bash
+    owl_dsl.review -a list_ontologies --ontology-uri http://example.org/onto \\
+        --ontology-namespace-baseuri 'http://example.org/onto#' onto.ofn
+    ```
+
+    ## Expected
+
+    Two classes, one object property, no data properties, and the two prefixes of the file.
+
+    ## Actual
+
+    ```
+    AttributeError: 'builtins.PrefixMapping' object has no attribute 'get_prefixes'
+    ```
+
+    ## What the test exercises
+
+    It runs the action on the file above. It expects exit status 0, the three counts, and a line for each prefix. The
+    crash does not depend on the file: Turtle and RDF/XML files fail in the same way.
+
+    ## Root cause
+
+    `ontology.prefix_mapping` is a `PrefixMapping`. In py-horned-owl 2.0.0 it has no `get_prefixes` method.
+
+    ## How to fix
+
+    Iterate over the mapping itself. It yields pairs of a prefix and its namespace, so `dict()` accepts it.
+
+    * The tempting fix is to call `.items()` on the mapping. It has no such method either.
+    * The mapping is empty for Turtle and RDF/XML files, because py-horned-owl does not keep their prefixes. The action
+      must still print the counts for them.
+
+    ## Debugging
+
+    The failure is in the test process: debug the pytest configuration for this test, with `--runxfail` under
+    *Additional Arguments*. The test calls the command through Click's `CliRunner`, which captures the terminal, so `pdb`
+    cannot be used inside it. `tests/debug_cues/check_list_ontologies_prefixes.py` runs the command directly instead, and
+    re-checks every value below. Rerun until it passes:
+
+        until uv run pytest 'tests/test_unhandled_input.py::test_list_ontologies_reports_counts_and_prefixes' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
+
+    Breakpoint (line as of commit 3dd653a; search for the code shown if it has moved):
+
+    1. **The prefixes are read.** `src/owl_dsl/cli.py:408`, `main`,
+       `for p, ns in onto.prefix_mapping.get_prefixes().items():`. No condition.
+       - `num_classes` → `2`: the ontology is open, and the counts are ready.
+       - `hasattr(onto.prefix_mapping, 'get_prefixes')` → `False`.
+       - `len(list(onto.prefix_mapping))` → `2`: the prefixes are there.
+       - Stepping over the line raises `AttributeError`.
+       - After the fix: may still fire, but does not raise.
+
+    Replicating test: `tests/test_unhandled_input.py::test_list_ontologies_reports_counts_and_prefixes`
+    """
+    p = tmp_path / "onto.ofn"
+    p.write_text(PREFIXED_OFN)
+    result = CliRunner().invoke(
+        main,
+        [
+            "-a",
+            "list_ontologies",
+            "--ontology-uri",
+            "http://example.org/onto",
+            "--ontology-namespace-baseuri",
+            "http://example.org/onto#",
+            str(p),
+        ],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    for line in (
+        "Classes: 2",
+        "Object properties: 1",
+        "Data properties: 0",
+        "Prefix '': http://example.org/onto#",
+        "Prefix 'rdfs': http://www.w3.org/2000/01/rdf-schema#",
+    ):
+        assert line in result.output
