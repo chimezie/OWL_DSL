@@ -9,7 +9,7 @@ after the fixes. The number of the GitHub issue is beside each test.
 2. `test_entity_lists_are_not_rebuilt_for_each_property` (issue #3)
 3. `test_annotations_are_read_from_non_rdf_serializations` (issue #5)
 
-A fourth hot spot, issue #4 (indexes), shows only as time on a large ontology. It has no test;
+A fourth hot spot, issue #4 (indexes), shows only as time on a large ontology. It has no test.
 """
 
 from collections import Counter
@@ -313,10 +313,8 @@ def test_annotations_are_read_from_non_rdf_serializations(ontology_files, extens
 
     ### How to run it
 
-    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with
-    `--runxfail` under *Additional Arguments*, so that the `xfail` marker does not hide the failure.
-    `tests/debug_cues/check_annotations_need_rdf_file.py` checks the breakpoints below, and their main values, again.
-    Rerun the test until it passes:
+    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with `--runxfail`
+    under *Additional Arguments*, so that the `xfail` marker does not hide the failure. Rerun the test until it passes:
 
         until uv run pytest 'tests/test_performance_hotspots.py::test_annotations_are_read_from_non_rdf_serializations' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
 

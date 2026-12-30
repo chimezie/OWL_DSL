@@ -118,10 +118,8 @@ def test_builtin_with_variable_arguments_renders():
 
     ### How to run it
 
-    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with
-    `--runxfail` under *Additional Arguments*, so that the `xfail` marker does not hide the failure.
-    `tests/debug_cues/check_rule_builtins_and_conjunctions.py` checks the breakpoints below, and their main values,
-    again. Rerun the test until it passes:
+    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with `--runxfail`
+    under *Additional Arguments*, so that the `xfail` marker does not hide the failure. Rerun the test until it passes:
 
         until uv run pytest 'tests/test_unhandled_input.py::test_builtin_with_variable_arguments_renders' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
 
@@ -205,10 +203,8 @@ def test_builtin_with_literal_argument_does_not_render_none():
 
     ### How to run it
 
-    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with
-    `--runxfail` under *Additional Arguments*, so that the `xfail` marker does not hide the failure.
-    `tests/debug_cues/check_rule_builtins_and_conjunctions.py` checks the breakpoints below, and their main values,
-    again. Rerun the test until it passes:
+    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with `--runxfail`
+    under *Additional Arguments*, so that the `xfail` marker does not hide the failure. Rerun the test until it passes:
 
         until uv run pytest 'tests/test_unhandled_input.py::test_builtin_with_literal_argument_does_not_render_none' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
 
@@ -288,10 +284,8 @@ def test_conjunctive_body_with_class_membership_atom():
 
     ### How to run it
 
-    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with
-    `--runxfail` under *Additional Arguments*, so that the `xfail` marker does not hide the failure.
-    `tests/debug_cues/check_rule_builtins_and_conjunctions.py` checks the breakpoints below, and their main values,
-    again. Rerun the test until it passes:
+    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with `--runxfail`
+    under *Additional Arguments*, so that the `xfail` marker does not hide the failure. Rerun the test until it passes:
 
         until uv run pytest 'tests/test_unhandled_input.py::test_conjunctive_body_with_class_membership_atom' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
 
@@ -372,10 +366,8 @@ def test_builtin_after_a_property_and_a_class_membership_renders():
 
     ### How to run it
 
-    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with
-    `--runxfail` under *Additional Arguments*, so that the `xfail` marker does not hide the failure.
-    `tests/debug_cues/check_rule_builtins_and_conjunctions.py` checks the breakpoints below, and their main values,
-    again. Rerun the test until it passes:
+    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with `--runxfail`
+    under *Additional Arguments*, so that the `xfail` marker does not hide the failure. Rerun the test until it passes:
 
         until uv run pytest 'tests/test_unhandled_input.py::test_builtin_after_a_property_and_a_class_membership_renders' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
 
@@ -465,8 +457,7 @@ def test_lint_reports_unlabelled_terms_without_a_terminal(tmp_path):
     ## Debugging
 
     The failure is in the test process: debug the pytest configuration for this test, with ``--runxfail`` under
-    *Additional Arguments*. ``tests/debug_cues/check_lint_prompts.py`` re-checks every value below. Rerun until
-    it passes:
+    *Additional Arguments*. Rerun until it passes:
 
         until uv run pytest 'tests/test_unhandled_input.py::test_lint_reports_unlabelled_terms_without_a_terminal' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
 
@@ -522,8 +513,7 @@ def test_lint_recognizes_existing_phrase_templates(tmp_path):
     ## Debugging
 
     The failure is in the test process: debug the pytest configuration for this test, with ``--runxfail`` under
-    *Additional Arguments*. ``tests/debug_cues/check_lint_prompts.py`` re-checks every value below. Rerun until
-    it passes:
+    *Additional Arguments*. Rerun until it passes:
 
         until uv run pytest 'tests/test_unhandled_input.py::test_lint_recognizes_existing_phrase_templates' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
 
@@ -689,10 +679,9 @@ def test_list_ontologies_reports_counts_and_prefixes(tmp_path):
 
     ### How to run it
 
-    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with
-    `--runxfail` under *Additional Arguments*, so that the `xfail` marker does not hide the failure. `pdb` cannot be
-    used inside `CliRunner`, because it captures the terminal. `tests/debug_cues/check_list_ontologies_prefixes.py`
-    checks the breakpoints below, and their main values, again. Rerun the test until it passes:
+    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with `--runxfail`
+    under *Additional Arguments*, so that the `xfail` marker does not hide the failure. `pdb` cannot be used inside
+    `CliRunner`, because it captures the terminal. Rerun the test until it passes:
 
         until uv run pytest 'tests/test_unhandled_input.py::test_list_ontologies_reports_counts_and_prefixes' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
 

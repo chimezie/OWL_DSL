@@ -146,10 +146,9 @@ def test_render_rules_words_the_rules_of_an_owl_file(owl_file):
 
     ### How to run it
 
-    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with
-    `--runxfail` under *Additional Arguments*, so that the `xfail` marker does not hide the failure. `pdb` cannot be
-    used inside `CliRunner`, because it captures the terminal. `tests/debug_cues/check_render_rules_crash.py` checks
-    the breakpoints below, and their main values, again. Rerun the test until it passes:
+    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with `--runxfail`
+    under *Additional Arguments*, so that the `xfail` marker does not hide the failure. `pdb` cannot be used inside
+    `CliRunner`, because it captures the terminal. Rerun the test until it passes:
 
         until uv run pytest 'tests/test_rule_cli_issues.py::test_render_rules_words_the_rules_of_an_owl_file' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
 
@@ -272,10 +271,8 @@ def test_a_subclass_rule_reads_as_an_english_sentence(owl_file):
 
     ### How to run it
 
-    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with
-    `--runxfail` under *Additional Arguments*, so that the `xfail` marker does not hide the failure.
-    `tests/debug_cues/check_subclass_rule_sentence.py` checks the breakpoints below, and their main values, again.
-    Rerun the test until it passes:
+    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with `--runxfail`
+    under *Additional Arguments*, so that the `xfail` marker does not hide the failure. Rerun the test until it passes:
 
         until uv run pytest 'tests/test_rule_cli_issues.py::test_a_subclass_rule_reads_as_an_english_sentence' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
 
@@ -382,10 +379,8 @@ def test_a_rule_with_an_existential_head_is_worded(owl_file):
 
     ### How to run it
 
-    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with
-    `--runxfail` under *Additional Arguments*, so that the `xfail` marker does not hide the failure.
-    `tests/debug_cues/check_existential_head_sentence.py` checks the breakpoints below, and their main values, again.
-    Rerun the test until it passes:
+    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with `--runxfail`
+    under *Additional Arguments*, so that the `xfail` marker does not hide the failure. Rerun the test until it passes:
 
         until uv run pytest 'tests/test_rule_cli_issues.py::test_a_rule_with_an_existential_head_is_worded' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
 
@@ -519,11 +514,9 @@ def test_a_property_head_keeps_its_subject_after_a_property_body(
 
     ### How to run it
 
-    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with
-    `--runxfail` under *Additional Arguments*, so that the `xfail` marker does not hide the failure. The test runs
-    twice, as `[same-direction]` and `[inverse]`; the values are those of the first.
-    `tests/debug_cues/check_property_head_subject.py` checks the breakpoints below, and their main values, again. Rerun
-    the test until it passes:
+    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with `--runxfail`
+    under *Additional Arguments*, so that the `xfail` marker does not hide the failure. The test runs twice, as
+    `[same-direction]` and `[inverse]`; the values are those of the first. Rerun the test until it passes:
 
         until uv run pytest 'tests/test_rule_cli_issues.py::test_a_property_head_keeps_its_subject_after_a_property_body' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
 
