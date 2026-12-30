@@ -260,6 +260,68 @@ class PyHornedOWLImportClosureException(Exception):
         super().__init__(self.message)
 
 
+class PyHornedOWLUndeclaredPropertyException(ValueError):
+    """
+    Raised when a class uses a property that is not declared in the ontology's own file
+
+    This happens when only an imported ontology declares the property, because pyhornedowl does not read imports:
+
+    ```
+    Import(<http://example.org/imported>)
+    SubClassOf(:A ObjectSomeValuesFrom(:partOf :B))
+    ```
+
+    It is a ``ValueError``, as the error it replaces was. Issue #22 tracks the limits of pyhornedowl with imports.
+    """
+
+    def __init__(self, property_iri, imports=()):
+        """
+        :param property_iri: the IRI of the property that is not declared
+        :param imports: the IRIs of the ontologies that the file imports, which are named in the message
+        """
+        self.property_iri = str(property_iri)
+        self.message = (
+            f"Cannot word the property {property_iri}: it is not declared in the ontology's own file, and "
+            f"py-horned-owl does not look for declarations in imported ontologies. Merge the imported ontologies "
+            f"into this file (for example, with 'robot merge'), or declare the property in it. In that case, also give "
+            f"the property an rdfs:label or OWL_DSL phrases, or its statements are left out of the text."
+        )
+        if imports:
+            self.message += f" The file imports: {', '.join(map(str, imports))}."
+        super().__init__(self.message)
+
+
+class RDFCollectionAnnotationDeprecated(Exception):
+    """
+    Raised when an ontology gives an OWL_DSL setting as an RDF collection, which is no longer supported
+
+    The settings on the ontology itself (``OWL_DSL_000004``, ``OWL_DSL_000005`` and ``OWL_DSL_000006``) can have several
+    values. They used to be written as a collection:
+
+    ```turtle
+    <http://example.org/onto> owl_dsl:OWL_DSL_000005 ( :definition :otherDefinition ) .
+    ```
+
+    pyhornedowl does not keep the members of a collection, so the annotation must be repeated for each value instead:
+
+    ```turtle
+    <http://example.org/onto> owl_dsl:OWL_DSL_000005 :definition , :otherDefinition .
+    ```
+    """
+
+    def __init__(self, annotation_property):
+        """
+        :param annotation_property: the IRI of the OWL_DSL annotation property whose value is a collection
+        """
+        name = str(annotation_property).rsplit("#", 1)[-1]
+        self.message = (
+            f"The ontology gives {name} an RDF collection as its value, which is no longer supported. "
+            f"Repeat the annotation for each value instead. In Turtle, for example, change "
+            f"'{name} ( :a :b )' to '{name} :a , :b'."
+        )
+        super().__init__(self.message)
+
+
 def load_ontology(owl_url_or_path) -> pyhornedowl.PyIndexedOntology:
     """
     Load a pyhornedowl ontology using proper indexing

@@ -32,6 +32,7 @@ from fuxi.Syntax.InfixOWL import (
     all_classes,
 )
 from owl_dsl.annotations import (
+    TEMPLATES,
     resolve_definition_properties,
     setup_configuration_from_yaml,
 )
@@ -257,8 +258,8 @@ def main(
             lowercase_labels=not exact_class_labels,
             collect_definition_info=collect_definition_info,
         )
-        definition_properties, _ = resolve_definition_properties(
-            handler, onto, owl_url_or_path, configuration_file, verbose
+        definition_properties = resolve_definition_properties(
+            handler, onto, configuration_file, verbose
         )
         if by_id:
             class_iri = ontology_namespace_baseuri + class_reference
@@ -291,8 +292,8 @@ def main(
             verbose=verbose,
             lowercase_labels=not exact_class_labels,
         )
-        definition_properties, _ = resolve_definition_properties(
-            handler, onto, owl_url_or_path, configuration_file, verbose
+        definition_properties = resolve_definition_properties(
+            handler, onto, configuration_file, verbose
         )
 
         all_prop_iris: set[str] = set()
@@ -394,11 +395,7 @@ def main(
             verbose=verbose,
             lowercase_labels=not exact_class_labels,
         )
-        definition_properties, annotation_graph = resolve_definition_properties(
-            handler, onto, owl_url_or_path, configuration_file, verbose
-        )
-
-        graph = annotation_graph if annotation_graph is not None else Graph()
+        resolve_definition_properties(handler, onto, configuration_file, verbose)
 
         annotation_info = {}
         all_class_iris = set(onto.get_classes())
@@ -420,11 +417,9 @@ def main(
             is_class = iri in all_class_iris
             if not (is_property or is_class):
                 return None
-            cnl_annotations = {
-                OWL_DSL.OWL_DSL_000001,
-                OWL_DSL.OWL_DSL_000002,
-                OWL_DSL.OWL_DSL_000003,
-            }.intersection(graph.predicates(URIRef(iri), unique=True))
+            cnl_annotations = any(
+                onto.get_annotations(iri, template) for template in TEMPLATES
+            )
             annotations = (
                 "Has CNL annotations" if cnl_annotations else "(no CNL annotations)"
             )
@@ -492,9 +487,8 @@ def main(
             if response:
                 print("\n".join(response), "\n")
 
+        # Holds only what was entered above, so that the diff shows the additions and nothing else
         owl_graph = Graph()
-        if annotation_graph is not None:
-            owl_graph += annotation_graph
 
         singular_annotation = OWL_DSL.OWL_DSL_000001
 

@@ -1,124 +1,24 @@
-"""Tests for owl_dsl.annotations — annotation parsing from rdflib graphs."""
+"""
+Tests for owl_dsl.annotations: how the OWL_DSL annotations configure a renderer
 
+The annotations are read from a py-horned-owl ontology (`apply_annotations_to_handler`), or from an rdflib graph that the
+caller has built (`configure_cnl_from_annotations`).
+"""
+
+import pyhornedowl
 import pytest
-from rdflib import Graph, URIRef, Literal, RDF, RDFS, OWL, BNode
-from rdflib.term import Identifier as RDFIdentifier
+from rdflib import Graph, URIRef, Literal, RDF, RDFS, OWL
 from rdflib.namespace import Namespace
+from owl_dsl import RDFCollectionAnnotationDeprecated
 from owl_dsl.annotations import (
-    _iter_rdf_list,
-    _expand_objects,
-    _objects_as_strings,
-    _first_literal,
-    _get_ontology_subject,
-    get_annotation_value,
-    load_global_annotations,
-    load_property_annotations,
-    OWL_DSL,
     OBO,
-    DEFAULT_EXPERT_DEFINITION_PROPERTIES,
+    OWL_DSL,
+    apply_annotations_to_handler,
+    get_annotation_value,
 )
 
 TEST_NS = "https://github.com/chimezie/owl_dsl/test#"
 TEST = Namespace(TEST_NS)
-
-
-# -- Helpers --
-
-
-class TestIterRdfList:
-    def test_single_element_list(self):
-        g = Graph()
-        head = BNode()
-        g.add((head, RDF.first, Literal("foo")))
-        g.add((head, RDF.rest, RDF.nil))
-        assert list(_iter_rdf_list(g, head)) == [Literal("foo")]
-
-    def test_multiple_elements(self):
-        g = Graph()
-        n1 = BNode()
-        n2 = BNode()
-        g.add((n1, RDF.first, Literal("a")))
-        g.add((n1, RDF.rest, n2))
-        g.add((n2, RDF.first, Literal("b")))
-        g.add((n2, RDF.rest, RDF.nil))
-        assert list(_iter_rdf_list(g, n1)) == [Literal("a"), Literal("b")]
-
-    def test_nil_head_yields_nothing(self):
-        g = Graph()
-        assert list(_iter_rdf_list(g, RDF.nil)) == []
-
-
-class TestExpandObjects:
-    def test_uriref_returns_single_string(self):
-        g = Graph()
-        assert _expand_objects(g, TEST.SomeClass) == [str(TEST.SomeClass)]
-
-    def test_literal_returns_single_string(self):
-        g = Graph()
-        assert _expand_objects(g, Literal("hello")) == ["hello"]
-
-    def test_bnode_list_expands(self):
-        g = Graph()
-        head = BNode()
-        g.add((head, RDF.first, Literal("x")))
-        g.add((head, RDF.rest, RDF.nil))
-        assert _expand_objects(g, head) == ["x"]
-
-    def test_bnode_not_list_returns_empty(self):
-        g = Graph()
-        b = BNode()
-        assert _expand_objects(g, b) == []
-
-
-class TestObjectsAsStrings:
-    def test_single_literal(self):
-        g = Graph()
-        g.add((TEST.Sub, TEST.p, Literal("val")))
-        assert _objects_as_strings(g, TEST.Sub, TEST.p) == ["val"]
-
-    def test_multiple_literals(self):
-        g = Graph()
-        g.add((TEST.Sub, TEST.p, Literal("a")))
-        g.add((TEST.Sub, TEST.p, Literal("b")))
-        assert sorted(_objects_as_strings(g, TEST.Sub, TEST.p)) == ["a", "b"]
-
-    def test_rdf_list_expanded(self):
-        g = Graph()
-        head = BNode()
-        g.add((head, RDF.first, TEST.Item1))
-        g.add((head, RDF.rest, RDF.nil))
-        g.add((TEST.Sub, TEST.p, head))
-        assert _objects_as_strings(g, TEST.Sub, TEST.p) == [str(TEST.Item1)]
-
-
-class TestFirstLiteral:
-    def test_returns_first_literal(self):
-        g = Graph()
-        g.add((TEST.Sub, TEST.p, Literal("first")))
-        g.add((TEST.Sub, TEST.p, Literal("second")))
-        assert _first_literal(g, TEST.Sub, TEST.p) == "first"
-
-    def test_ignores_non_literals(self):
-        g = Graph()
-        g.add((TEST.Sub, TEST.p, TEST.SomeClass))
-        g.add((TEST.Sub, TEST.p, Literal("text")))
-        assert _first_literal(g, TEST.Sub, TEST.p) == "text"
-
-    def test_none_when_no_literal(self):
-        g = Graph()
-        g.add((TEST.Sub, TEST.p, TEST.SomeClass))
-        assert _first_literal(g, TEST.Sub, TEST.p) is None
-
-
-class TestGetOntologySubject:
-    def test_finds_ontology_subject(self):
-        g = Graph()
-        g.add((TEST.MyOnt, RDF.type, OWL.Ontology))
-        assert _get_ontology_subject(g) == TEST.MyOnt
-
-    def test_none_when_missing(self):
-        g = Graph()
-        assert _get_ontology_subject(g) is None
 
 
 class TestGetAnnotationValue:
@@ -138,194 +38,149 @@ class TestGetAnnotationValue:
         assert get_annotation_value(g, TEST.Sub, TEST.p) is None
 
 
-# -- load_global_annotations --
+# -- apply_annotations_to_handler --
+
+PREFIXES = f"""@prefix : <{TEST_NS}> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix owl_dsl: <{OWL_DSL}> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+"""
+# py-horned-owl drops an annotation on a property if the annotation's own property is not declared
+DECLARATIONS = "".join(
+    f"owl_dsl:OWL_DSL_00000{n} a owl:AnnotationProperty .\n" for n in range(1, 8)
+)
+HAS_PET = URIRef(TEST.has_pet)
+ALL_PHRASES = (
+    ':has_pet a owl:ObjectProperty ; owl_dsl:OWL_DSL_000001 "has a pet {}" ;'
+    ' owl_dsl:OWL_DSL_000002 "have pets {}" ; owl_dsl:OWL_DSL_000003 "What pets does {} have?" .'
+)
 
 
-def make_ontology_graph(**annotations):
-    """Build an rdflib Graph with a single OWL Ontology subject and optional
-    OWL_DSL annotations attached to it."""
-    g = Graph()
-    onto = TEST.MyOnt
-    g.add((onto, RDF.type, OWL.Ontology))
-    for predicate, values in annotations.items():
-        if isinstance(values, list):
-            # Build an RDF list
-            if not values:
-                g.add((onto, predicate, RDF.nil))
-            else:
-                prev = None
-                first = None
-                for v in values:
-                    node = BNode()
-                    g.add(
-                        (
-                            node,
-                            RDF.first,
-                            URIRef(v) if v.startswith("http") else Literal(v),
-                        )
-                    )
-                    if prev is not None:
-                        g.add((prev, RDF.rest, node))
-                    else:
-                        first = node
-                    prev = node
-                g.add((prev, RDF.rest, RDF.nil))
-                g.add((onto, predicate, first))
-        else:
-            g.add((onto, predicate, values))
-    return g, onto
+def ontology(statements: str = "", settings: str = "", declarations=DECLARATIONS):
+    """
+    Open a small Turtle ontology with py-horned-owl.
+
+    statements: what it says about its classes and properties.
+    settings: annotations of the ontology itself, for example "owl_dsl:OWL_DSL_000005 :MyDef".
+    declarations: the declarations of the OWL_DSL annotation properties.
+    """
+    header = "<http://example.org/onto> a owl:Ontology" + (
+        f" ; {settings} .\n" if settings else " .\n"
+    )
+    return pyhornedowl.open_ontology(
+        PREFIXES + declarations + header + statements,
+        "ttl",
+        index_strategy=pyhornedowl.IndexCreationStrategy.OnLoad,
+    )
 
 
-class TestLoadGlobalAnnotations:
-    def test_no_ontology_subject_returns_defaults(self):
-        g = Graph()
-        result = load_global_annotations(g)
-        assert result["class_inference_to_ignore"] == []
-        assert (
-            result["expert_definition_properties"]
-            == DEFAULT_EXPERT_DEFINITION_PROPERTIES
+class TestSettingsOfTheOntology:
+    """OWL_DSL_000004 to OWL_DSL_000006, which annotate the ontology itself."""
+
+    def test_no_annotations_change_nothing(self, cnl_renderer):
+        assert apply_annotations_to_handler(cnl_renderer, ontology()) == []
+        assert cnl_renderer.class_inference_to_ignore == []
+        assert cnl_renderer.relevant_role_restriction_cnl_phrasing == {}
+        assert cnl_renderer.reflexive_property_customizations == {}
+
+    def test_repeated_definition_properties_are_sorted(self, cnl_renderer):
+        """py-horned-owl returns them in a different order on each run, so the order must not depend on it."""
+        onto = ontology(settings="owl_dsl:OWL_DSL_000005 :c , :a , :b")
+        assert apply_annotations_to_handler(cnl_renderer, onto) == [
+            TEST_NS + name for name in "abc"
+        ]
+
+    def test_classes_to_ignore_are_added_without_duplicates(self, cnl_renderer):
+        """The values can be addresses or labels."""
+        cnl_renderer.class_inference_to_ignore = ["process", "material entity"]
+        onto = ontology(settings='owl_dsl:OWL_DSL_000004 :ClassA , "material entity"')
+        apply_annotations_to_handler(cnl_renderer, onto)
+        assert cnl_renderer.class_inference_to_ignore == [
+            "process",
+            "material entity",
+            TEST_NS + "ClassA",
+        ]
+
+    def test_is_phrasing_uses_the_label(self, cnl_renderer):
+        """This used to raise AttributeError, because the code called a method that only owlready2 has."""
+        onto = ontology(
+            ':near a owl:ObjectProperty ; rdfs:label "near" .',
+            "owl_dsl:OWL_DSL_000006 :near",
         )
-        assert result["expert_definition_properties_present"] is False
-        assert result["standard_role_restriction_is_phrasing"] == []
-
-    def test_empty_ontology_returns_defaults(self):
-        g, _ = make_ontology_graph()
-        result = load_global_annotations(g)
-        assert result["class_inference_to_ignore"] == []
-        assert result["standard_role_restriction_is_phrasing"] == []
-
-    def test_class_inference_to_ignore(self):
-        g, onto = make_ontology_graph()
-        # Build RDF list via helper
-        _add_list(g, onto, OWL_DSL.OWL_DSL_000004, [TEST.ClassA, TEST.ClassB])
-        result = load_global_annotations(g)
-        assert str(TEST.ClassA) in result["class_inference_to_ignore"]
-        assert str(TEST.ClassB) in result["class_inference_to_ignore"]
-
-    def test_expert_definition_properties(self):
-        g, onto = make_ontology_graph()
-        _add_list(g, onto, OWL_DSL.OWL_DSL_000005, [TEST.MyDef])
-        result = load_global_annotations(g)
-        assert str(TEST.MyDef) in result["expert_definition_properties"]
-        assert result["expert_definition_properties_present"] is True
-
-    def test_expert_definition_properties_default_when_empty(self):
-        g, onto = make_ontology_graph()
-        # No OWL_DSL_000005 predicate at all → defaults used
-        result = load_global_annotations(g)
-        assert (
-            result["expert_definition_properties"]
-            == DEFAULT_EXPERT_DEFINITION_PROPERTIES
+        apply_annotations_to_handler(cnl_renderer, onto)
+        phrasing = cnl_renderer.relevant_role_restriction_cnl_phrasing
+        assert phrasing[URIRef(TEST.near)] == (
+            "is near {}",
+            "is near {}",
+            "What is {} near?",
         )
-        assert result["expert_definition_properties_present"] is False
 
-    def test_standard_role_restriction_is_phrasing(self):
-        g, onto = make_ontology_graph()
-        _add_list(g, onto, OWL_DSL.OWL_DSL_000006, [TEST.has_pet])
-        result = load_global_annotations(g)
-        assert str(TEST.has_pet) in result["standard_role_restriction_is_phrasing"]
-
-
-# -- load_property_annotations --
-
-
-def _add_list(graph, subject, predicate, items):
-    """Add an RDF list from *subject* via *predicate*."""
-    if not items:
-        graph.add((subject, predicate, RDF.nil))
-        return
-    prev = None
-    first = None
-    for item in items:
-        node = BNode()
-        graph.add(
-            (
-                node,
-                RDF.first,
-                (
-                    URIRef(item)
-                    if isinstance(item, str) and item.startswith("http")
-                    else item
-                ),
-            )
+    def test_is_phrasing_does_not_replace_a_phrase(self, cnl_renderer):
+        onto = ontology(
+            ALL_PHRASES + ' :has_pet rdfs:label "has pet" .',
+            "owl_dsl:OWL_DSL_000006 :has_pet",
         )
-        if prev is not None:
-            graph.add((prev, RDF.rest, node))
-        else:
-            first = node
-        prev = node
-    graph.add((prev, RDF.rest, RDF.nil))
-    graph.add((subject, predicate, first))
+        apply_annotations_to_handler(cnl_renderer, onto)
+        phrasing = cnl_renderer.relevant_role_restriction_cnl_phrasing
+        assert phrasing[HAS_PET][0] == "has a pet {}"
+
+    @pytest.mark.parametrize("number", [4, 5, 6])
+    @pytest.mark.parametrize("collection", ["( :a :b )", "()"], ids=["full", "empty"])
+    def test_a_collection_raises_an_error(self, cnl_renderer, number, collection):
+        """py-horned-owl loses the members of a collection, so ignoring it would silently change the output."""
+        name = f"OWL_DSL_00000{number}"
+        onto = ontology(settings=f"owl_dsl:{name} {collection}")
+        with pytest.raises(RDFCollectionAnnotationDeprecated, match=name):
+            apply_annotations_to_handler(cnl_renderer, onto)
 
 
-class TestLoadPropertyAnnotations:
-    def test_empty_graph(self):
-        g = Graph()
-        tm, rm = load_property_annotations(g)
-        assert tm == {}
-        assert rm == {}
+class TestPhrasesOfProperties:
+    """OWL_DSL_000001 to OWL_DSL_000003, and OWL_DSL_000007, which annotate a property."""
 
-    def test_singular_template(self):
-        g = Graph()
-        g.add((TEST.has_pet, OWL_DSL.OWL_DSL_000001, Literal("has a pet {}")))
-        tm, rm = load_property_annotations(g)
-        assert str(TEST.has_pet) in tm
-        s, p, pr = tm[str(TEST.has_pet)]
-        assert s == "has a pet {}"
-        assert p is None
-        assert pr is None
-        assert rm == {}
+    def test_all_phrases(self, cnl_renderer):
+        apply_annotations_to_handler(cnl_renderer, ontology(ALL_PHRASES))
+        phrasing = cnl_renderer.relevant_role_restriction_cnl_phrasing
+        assert phrasing == {
+            HAS_PET: ("has a pet {}", "have pets {}", "What pets does {} have?")
+        }
 
-    def test_all_templates(self):
-        g = Graph()
-        g.add((TEST.has_pet, OWL_DSL.OWL_DSL_000001, Literal("has a pet {}")))
-        g.add((TEST.has_pet, OWL_DSL.OWL_DSL_000002, Literal("have pets {}")))
-        g.add(
-            (TEST.has_pet, OWL_DSL.OWL_DSL_000003, Literal("What pets does {} have?"))
+    def test_an_incomplete_set_is_not_stored(self, cnl_renderer):
+        onto = ontology(':has_pet owl_dsl:OWL_DSL_000001 "has a pet {}" .')
+        apply_annotations_to_handler(cnl_renderer, onto)
+        assert cnl_renderer.relevant_role_restriction_cnl_phrasing == {}
+
+    def test_missing_phrases_are_kept_from_before(self, cnl_renderer):
+        """For example, from the YAML file, which is applied first."""
+        phrasing = cnl_renderer.relevant_role_restriction_cnl_phrasing
+        phrasing[HAS_PET] = ("old {}", "olds {}", "Old {}?")
+        onto = ontology(':has_pet owl_dsl:OWL_DSL_000001 "has a pet {}" .')
+        apply_annotations_to_handler(cnl_renderer, onto)
+        assert phrasing[HAS_PET] == ("has a pet {}", "olds {}", "Old {}?")
+
+    def test_a_phrase_with_a_language_is_read(self, cnl_renderer):
+        onto = ontology(ALL_PHRASES.replace('"has a pet {}"', '"has a pet {}"@en'))
+        apply_annotations_to_handler(cnl_renderer, onto)
+        phrasing = cnl_renderer.relevant_role_restriction_cnl_phrasing
+        assert phrasing[HAS_PET][0] == "has a pet {}"
+
+    def test_a_reflexive_phrase_beside_another_phrase(self, cnl_renderer):
+        onto = ontology(ALL_PHRASES + ':has_pet owl_dsl:OWL_DSL_000007 "owns itself" .')
+        apply_annotations_to_handler(cnl_renderer, onto)
+        reflexive = cnl_renderer.reflexive_property_customizations
+        assert reflexive == {HAS_PET: "owns itself"}
+
+    def test_a_reflexive_phrase_alone_is_not_used(self, cnl_renderer):
+        """Records the present behaviour, which may not be intended."""
+        onto = ontology(':has_pet owl_dsl:OWL_DSL_000007 "owns itself" .')
+        apply_annotations_to_handler(cnl_renderer, onto)
+        assert cnl_renderer.reflexive_property_customizations == {}
+
+    def test_an_undeclared_annotation_property_is_not_seen(self, cnl_renderer):
+        """Records a limit of py-horned-owl 2, which drops these annotations when it opens an RDF file."""
+        apply_annotations_to_handler(
+            cnl_renderer, ontology(ALL_PHRASES, declarations="")
         )
-        tm, rm = load_property_annotations(g)
-        assert str(TEST.has_pet) in tm
-        s, p, pr = tm[str(TEST.has_pet)]
-        assert s == "has a pet {}"
-        assert p == "have pets {}"
-        assert pr == "What pets does {} have?"
-
-    def test_reflexive_map(self):
-        g = Graph()
-        g.add(
-            (
-                TEST.interacts_with,
-                OWL_DSL.OWL_DSL_000007,
-                Literal("that interacts with itself"),
-            )
-        )
-        tm, rm = load_property_annotations(g)
-        # reflexive_map is populated inside the SPARQL loop over template
-        # predicates; without at least one template row it stays empty.
-        assert tm == {}
-        # Reflexive requires template co-presence due to loop structure
-        assert rm == {}
-
-    def test_reflexive_with_template(self):
-        """When a property has both a template annotation and a reflexive
-        annotation, both template_map and reflexive_map are populated."""
-        g = Graph()
-        g.add(
-            (TEST.interacts_with, OWL_DSL.OWL_DSL_000001, Literal("interacts with {}"))
-        )
-        g.add(
-            (
-                TEST.interacts_with,
-                OWL_DSL.OWL_DSL_000007,
-                Literal("that interacts with itself"),
-            )
-        )
-        tm, rm = load_property_annotations(g)
-        assert str(TEST.interacts_with) in tm
-        s, p, pr = tm[str(TEST.interacts_with)]
-        assert s == "interacts with {}"
-        assert str(TEST.interacts_with) in rm
-        assert rm[str(TEST.interacts_with)] == "that interacts with itself"
+        assert cnl_renderer.relevant_role_restriction_cnl_phrasing == {}
 
 
 # -- configure_cnl_from_annotations (integration) --

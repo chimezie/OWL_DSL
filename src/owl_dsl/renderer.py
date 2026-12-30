@@ -45,6 +45,7 @@ from pyhornedowl.model import (
     EquivalentClasses,
     AnnotationAssertion,
     Annotation,
+    Import,
     AnnotationProperty as AnnProp,
     DeclareClass,
     DeclareObjectProperty,
@@ -64,7 +65,11 @@ from pyhornedowl.model import (
 )
 from rdflib import Namespace, URIRef
 
-from owl_dsl import pretty_print_list, prefix_with_indefinite_article
+from owl_dsl import (
+    PyHornedOWLUndeclaredPropertyException,
+    prefix_with_indefinite_article,
+    pretty_print_list,
+)
 
 # ---------------------------------------------------------------------------
 # Module-level constants
@@ -381,7 +386,8 @@ class CNLRenderer:
             An integer key used for grouping and sorting.
 
         Raises:
-            ValueError: If the property IRI of a restriction is not indexed.
+            PyHornedOWLUndeclaredPropertyException: If the ontology's own file does not declare the property of a
+                restriction.
             NotImplementedError: If the concept type is not supported.
         """
         if isinstance(concept, (ObjectIntersectionOf, ObjectUnionOf)):
@@ -392,7 +398,13 @@ class CNLRenderer:
                 raise ValueError("Could not extract property IRI from restriction")
             prop_index = self.property_iri_index.get(prop_iri)
             if prop_index is None:
-                raise ValueError(f"Property IRI not found: {prop_iri}")
+                # Usually, only an imported ontology declares it, and those are not read
+                imports = sorted(
+                    str(ac.component.first)
+                    for ac in self.ontology.get_components()
+                    if isinstance(ac.component, Import)
+                )
+                raise PyHornedOWLUndeclaredPropertyException(prop_iri, imports)
             return self.RESTRICTION_START_KEY + prop_index
         if isinstance(concept, Class):
             return self.RESTRICTION_START_KEY + len(self.property_iris)

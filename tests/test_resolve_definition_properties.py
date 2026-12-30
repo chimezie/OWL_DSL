@@ -8,9 +8,10 @@ precedence for expert definition properties; the YAML ``--configuration-file``
 is applied first and kept as fallback.
 """
 
+import pyhornedowl
 import pytest
 from click.testing import CliRunner
-from rdflib import BNode, Graph, Literal, Namespace, RDF, OWL, URIRef
+from rdflib import Namespace, URIRef
 from unittest.mock import MagicMock, patch
 
 from owl_dsl.annotations import (
@@ -25,54 +26,26 @@ FILE_DEF = "http://example.org/file_definition"
 ONTO_DEF = "http://example.org/onto_definition"
 
 
-def _add_list(graph, subject, predicate, items):
-    """Add an RDF list from *subject* via *predicate*."""
-    if not items:
-        graph.add((subject, predicate, RDF.nil))
-        return
-    prev = None
-    first = None
-    for item in items:
-        node = BNode()
-        graph.add((node, RDF.first, URIRef(item)))
-        if prev is not None:
-            graph.add((prev, RDF.rest, node))
-        else:
-            first = node
-        prev = node
-    graph.add((prev, RDF.rest, RDF.nil))
-    graph.add((subject, predicate, first))
+PREFIXES = f"""@prefix : <{TEST_NS}> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix owl_dsl: <{OWL_DSL}> .
+"""
+PLAIN = PREFIXES + ":MyOnt a owl:Ontology .\n"
+ANNOTATED = (
+    PREFIXES + f":MyOnt a owl:Ontology ; owl_dsl:OWL_DSL_000005 <{ONTO_DEF}> .\n"
+)
+TEMPLATES = """
+owl_dsl:OWL_DSL_000001 a owl:AnnotationProperty .
+owl_dsl:OWL_DSL_000002 a owl:AnnotationProperty .
+owl_dsl:OWL_DSL_000003 a owl:AnnotationProperty .
+:has_pet a owl:ObjectProperty ; owl_dsl:OWL_DSL_000001 "has a pet {}" ; owl_dsl:OWL_DSL_000002 "have pets {}" ;
+    owl_dsl:OWL_DSL_000003 "What pets does {} have?" .
+"""
 
 
-def _plain_graph():
-    """Graph with an ontology header but no OWL_DSL annotations."""
-    graph = Graph()
-    graph.add((TEST.MyOnt, RDF.type, OWL.Ontology))
-    return graph
-
-
-def _annotated_graph(with_templates=False):
-    """Graph declaring ONTO_DEF as an expert definition property."""
-    graph = _plain_graph()
-    _add_list(graph, TEST.MyOnt, OWL_DSL.OWL_DSL_000005, [ONTO_DEF])
-    if with_templates:
-        graph.add((TEST.has_pet, OWL_DSL.OWL_DSL_000001, Literal("has a pet {}")))
-        graph.add((TEST.has_pet, OWL_DSL.OWL_DSL_000002, Literal("have pets {}")))
-        graph.add(
-            (
-                TEST.has_pet,
-                OWL_DSL.OWL_DSL_000003,
-                Literal("What pets does {} have?"),
-            )
-        )
-    return graph
-
-
-def _write_owl_file(tmp_path, graph, name="test.owl"):
-    """Serialize *graph* to a temp OWL file parseable by load_annotations_graph."""
-    path = tmp_path / name
-    path.write_text(graph.serialize(format="xml"))
-    return str(path)
+def _open(turtle):
+    """Open the text of a Turtle ontology with py-horned-owl."""
+    return pyhornedowl.open_ontology(turtle, "ttl")
 
 
 @pytest.fixture
@@ -91,57 +64,42 @@ def yaml_config(tmp_path):
 
 
 class TestResolveDefinitionProperties:
-    def test_file_only(self, cnl_renderer, tmp_path, yaml_config):
-        owl_path = _write_owl_file(tmp_path, _plain_graph())
-        props, graph = resolve_definition_properties(
-            cnl_renderer, None, owl_path, yaml_config
-        )
-        assert props == [FILE_DEF]
-        assert graph is not None
-
-    def test_ontology_only(self, cnl_renderer, tmp_path):
-        owl_path = _write_owl_file(tmp_path, _annotated_graph())
-        props, graph = resolve_definition_properties(cnl_renderer, None, owl_path, None)
-        assert ONTO_DEF in props
-        assert FILE_DEF not in props
-
-    def test_annotations_win_when_both_present(
-        self, cnl_renderer, tmp_path, yaml_config
-    ):
-        owl_path = _write_owl_file(tmp_path, _annotated_graph())
-        props, _ = resolve_definition_properties(
-            cnl_renderer, None, owl_path, yaml_config
-        )
-        assert ONTO_DEF in props
-        assert FILE_DEF not in props
-
-    def test_file_kept_when_no_annotation_definitions(
-        self, cnl_renderer, tmp_path, yaml_config
-    ):
-        owl_path = _write_owl_file(tmp_path, _plain_graph())
-        props, _ = resolve_definition_properties(
-            cnl_renderer, None, owl_path, yaml_config
-        )
+    def test_file_only(self, cnl_renderer, yaml_config):
+        """Without an ontology, only the YAML file is used."""
+        props = resolve_definition_properties(cnl_renderer, None, yaml_config)
         assert props == [FILE_DEF]
 
-    def test_annotation_templates_merge_with_file(
-        self, cnl_renderer, tmp_path, yaml_config
-    ):
-        """Property templates from annotations apply even when the file wins."""
-        owl_path = _write_owl_file(tmp_path, _annotated_graph(with_templates=True))
-        props, _ = resolve_definition_properties(
-            cnl_renderer, None, owl_path, yaml_config
+    def test_ontology_only(self, cnl_renderer):
+        props = resolve_definition_properties(cnl_renderer, _open(ANNOTATED))
+        assert props == [ONTO_DEF]
+
+    def test_annotations_win_when_both_present(self, cnl_renderer, yaml_config):
+        props = resolve_definition_properties(
+            cnl_renderer, _open(ANNOTATED), yaml_config
         )
-        assert ONTO_DEF in props
-        key = URIRef(str(TEST.has_pet))
-        assert key in cnl_renderer.relevant_role_restriction_cnl_phrasing
-        singular, _, _ = cnl_renderer.relevant_role_restriction_cnl_phrasing[key]
+        assert props == [ONTO_DEF]
+
+    def test_file_kept_when_no_annotation_definitions(self, cnl_renderer, yaml_config):
+        props = resolve_definition_properties(cnl_renderer, _open(PLAIN), yaml_config)
+        assert props == [FILE_DEF]
+
+    def test_annotation_templates_merge_with_file(self, cnl_renderer, yaml_config):
+        """Property templates from annotations apply even when the file's definition properties are used."""
+        props = resolve_definition_properties(
+            cnl_renderer, _open(PLAIN + TEMPLATES), yaml_config
+        )
+        assert props == [FILE_DEF]
+        singular, _, _ = cnl_renderer.relevant_role_restriction_cnl_phrasing[
+            URIRef(TEST.has_pet)
+        ]
         assert singular == "has a pet {}"
 
-    def test_neither_source_gives_defaults(self, cnl_renderer, tmp_path):
-        owl_path = _write_owl_file(tmp_path, _plain_graph())
-        props, _ = resolve_definition_properties(cnl_renderer, None, owl_path, None)
+    @pytest.mark.parametrize("turtle", [PLAIN, None], ids=["plain", "no ontology"])
+    def test_neither_source_gives_defaults(self, cnl_renderer, turtle):
+        props = resolve_definition_properties(cnl_renderer, turtle and _open(turtle))
         assert props == DEFAULT_EXPERT_DEFINITION_PROPERTIES
+        props.append("changed")  # the caller gets its own list
+        assert "changed" not in DEFAULT_EXPERT_DEFINITION_PROPERTIES
 
 
 class TestBackwardsCompatibility:
@@ -172,18 +130,12 @@ class TestFindPropertiesWithoutConfigurationFile:
 
     @patch("owl_dsl.pyhornedowl.open_ontology")
     @patch("owl_dsl.cli.CNLRenderer")
-    def test_find_properties_ontology_only(
-        self, mock_renderer_cls, mock_open_onto, tmp_path
-    ):
+    def test_find_properties_ontology_only(self, mock_renderer_cls, mock_open_onto):
         from owl_dsl.cli import main
-
-        owl_path = _write_owl_file(tmp_path, _plain_graph())
 
         mock_onto = MagicMock()
         mock_open_onto.return_value = mock_onto
-        annotation_graph = Graph()
-        annotation_graph.parse(owl_path)
-        mock_onto.world.as_rdflib_graph.return_value = annotation_graph
+        mock_onto.get_components.return_value = []  # no annotations
 
         prop_iri = "http://test.org/onto.owl#has_pet"
         mock_onto.get_object_properties.return_value = {prop_iri}
@@ -198,8 +150,6 @@ class TestFindPropertiesWithoutConfigurationFile:
         mock_renderer.class_inference_to_ignore = []
         mock_renderer.relevant_role_restriction_cnl_phrasing = {}
         mock_renderer.reflexive_property_customizations = {}
-        mock_renderer.ontology = MagicMock()
-        mock_renderer.ontology.search.return_value = []
 
         runner = CliRunner()
         result = runner.invoke(
@@ -211,7 +161,7 @@ class TestFindPropertiesWithoutConfigurationFile:
                 "http://test.org/onto.owl",
                 "--ontology-namespace-baseuri",
                 "http://test.org/onto.owl#",
-                owl_path,
+                "onto.owl",  # not read, because open_ontology is replaced
             ],
         )
         assert result.exit_code == 0, result.output

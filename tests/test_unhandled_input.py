@@ -11,7 +11,8 @@ The tests cover these GitHub issues:
 
 * Issue #6 (fixed): the two lint tests.
 * Issue #7 (fixed): ``test_actions_open_an_ontology_with_an_equivalence_between_undeclared_classes``, which expects
-  ``PyHornedOWLImportClosureException``.
+  ``PyHornedOWLImportClosureException``. The tests of ``PyHornedOWLUndeclaredPropertyException`` cover the same limit for
+  properties. Issue #22 tracks both.
 * Issue #8 (open): the three built-in tests and the conjunction test.
 * Issue #16 (fixed): ``test_list_ontologies_reports_counts_and_prefixes``.
 """
@@ -33,7 +34,10 @@ from pyhornedowl.model import (
 from rdflib import Graph, Literal, URIRef
 
 import test_introspective_rule_rendering as base  # reuses its ontology builder and namespaces
-from owl_dsl import PyHornedOWLImportClosureException
+from owl_dsl import (
+    PyHornedOWLImportClosureException,
+    PyHornedOWLUndeclaredPropertyException,
+)
 from owl_dsl.annotations import configure_cnl_from_annotations
 from owl_dsl.cli import main
 from owl_dsl.rule_renderer import RuleRenderer
@@ -504,31 +508,9 @@ def test_lint_recognizes_existing_phrase_templates(tmp_path):
     It runs the action on a property that has a phrase template but no label. It expects exit status 0, and neither a
     question about the template nor the finding "(no CNL annotations)".
 
-    ## How to fix
-
-    ``render_term`` receives IRIs as plain strings and passes them to ``graph.predicates``. rdflib finds a subject only if
-    it is given as a ``URIRef``, so the result is always empty. Convert the IRI for this lookup.
-
     ## Debugging
 
-    The failure is in the test process: debug the pytest configuration for this test, with ``--runxfail`` under
-    *Additional Arguments*. Rerun until it passes:
-
-        until uv run pytest 'tests/test_unhandled_input.py::test_lint_recognizes_existing_phrase_templates' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
-
-    Breakpoint (line as of 2026-12-28; search for the code shown if it has moved):
-
-    1. **The templates were not found.** ``src/owl_dsl/cli.py:459``, ``render_term`` (inside ``main``),
-       ``if label is None and (``. Condition: ``is_property and label is None``.
-       - ``iri`` → ``'http://example.org/onto#partOf'``, and ``type(iri).__name__`` → ``'str'``.
-       - ``len(list(graph.predicates(iri)))`` → ``0``, but ``len(list(graph.predicates(URIRef(iri))))`` → ``2``.
-       - ``cnl_annotations`` → ``set()`` now, one template after the fix.
-       - After the fix: still fires.
-
-    ## Layers
-
-    This fix and that of ``test_lint_reports_unlabelled_terms_without_a_terminal`` do not depend on each other. If only that
-    one is made, the action no longer asks, but it wrongly reports "(no CNL annotations)", and this test still fails.
+    Fixed in ``render_term`` (``src/owl_dsl/cli.py``), which looks the templates up with ``onto.get_annotations``.
 
     Replicating test: ``tests/test_unhandled_input.py::test_lint_recognizes_existing_phrase_templates``
     """
@@ -537,6 +519,35 @@ def test_lint_recognizes_existing_phrase_templates(tmp_path):
     result = lint(p)
     assert result.exit_code == 0, result.output[-200:]
     assert "(no CNL annotations)" not in result.output
+
+
+class Terminal(StringIO):
+    """Standard input that has typed answers, and says that it is a terminal, so that lint asks its questions."""
+
+    def isatty(self):
+        return True
+
+
+def test_the_lint_diff_shows_only_what_was_entered(tmp_path, monkeypatch, capsys):
+    """
+    ``lint_ontology`` ends with a diff of the statements that the answers add, and of nothing else
+
+    ``CliRunner`` replaces standard input with one that is not a terminal, so the test calls the command directly.
+    """
+    p = tmp_path / "unlabelled.ttl"
+    p.write_text(UNLABELLED)
+    monkeypatch.setattr("sys.stdin", Terminal("my label\n"))
+    args = ["-a", "lint_ontology", "--ontology-uri", "http://example.org/onto"]
+    args += ["--ontology-namespace-baseuri", "http://example.org/onto#", str(p)]
+    main.main(args, standalone_mode=False)
+    _, diff = capsys.readouterr().out.split("##### Annotation graph diff: #####")
+    changes = [
+        line.strip() for line in diff.splitlines() if line.startswith(("+", "-"))
+    ]
+    assert any("<rdfs:label>my label</rdfs:label>" in line for line in changes)
+    assert not [line for line in changes if line.startswith("- ")]
+    about = [line for line in changes if "rdf:about" in line]
+    assert len(about) == 1 and "http://example.org/onto#Unlabelled" in about[0]
 
 
 UNDECLARED = """@prefix owl: <http://www.w3.org/2002/07/owl#> .
@@ -597,6 +608,73 @@ def test_actions_open_an_ontology_with_an_equivalence_between_undeclared_classes
     assert str(p) in str(error)
     assert "http://example.org/onto#X" in str(error)
     assert isinstance(error.__cause__, ValueError)
+
+
+IMPORTED_PROPERTY = """Prefix(:=<http://example.org/onto#>)
+Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)
+Ontology(<http://example.org/onto>
+Import(<http://example.org/imported>)
+Declaration(Class(:A))
+Declaration(Class(:B))
+AnnotationAssertion(rdfs:label :A "a")
+AnnotationAssertion(rdfs:label :B "b")
+{declaration}
+SubClassOf(:A {expression})
+)
+"""
+
+
+def render_with_imported_property(tmp_path, expression, declaration=""):
+    """
+    Run the `render_class` action on the class A, whose definition uses the property `partOf`.
+
+    expression: the class expression that A is a subclass of.
+    declaration: the declaration and label of `partOf`. Without it, only the imported ontology could declare the property.
+    """
+    p = tmp_path / "imported_property.ofn"
+    p.write_text(
+        IMPORTED_PROPERTY.format(expression=expression, declaration=declaration)
+    )
+    args = ["-a", "render_class", "--by-id", "--class-reference", "A"]
+    args += ["--ontology-uri", "http://example.org/onto"]
+    args += ["--ontology-namespace-baseuri", "http://example.org/onto#", str(p)]
+    return CliRunner().invoke(main, args)
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "ObjectSomeValuesFrom(:partOf :B)",
+        "ObjectIntersectionOf(:B ObjectSomeValuesFrom(:partOf :B))",
+        "ObjectSomeValuesFrom(:partOf ObjectSomeValuesFrom(:partOf :B))",
+    ],
+    ids=["restriction", "intersection", "nested"],
+)
+def test_a_property_that_only_an_import_declares_raises_an_explanation(
+    tmp_path, expression
+):
+    """
+    A class that uses a property from an imported ontology is refused with an explanation
+
+    py-horned-owl does not read imports, so it does not know the property. The message must name the property and the
+    imported ontology, and say what to do. The error used to be only ``ValueError: Property IRI not found``.
+    """
+    error = render_with_imported_property(tmp_path, expression).exception
+    assert isinstance(error, PyHornedOWLUndeclaredPropertyException), repr(error)
+    assert error.property_iri == "http://example.org/onto#partOf"
+    for part in (error.property_iri, "http://example.org/imported", "robot merge"):
+        assert part in str(error)
+
+
+def test_control_a_property_declared_in_the_file_is_worded(tmp_path):
+    """The import alone causes no error. The property needs a declaration and a label (or phrases) in the file itself."""
+    result = render_with_imported_property(
+        tmp_path,
+        "ObjectSomeValuesFrom(:partOf :B)",
+        'Declaration(ObjectProperty(:partOf))\nAnnotationAssertion(rdfs:label :partOf "part of")',
+    )
+    assert result.exit_code == 0, repr(result.exception)
+    assert "Part of a b" in result.output
 
 
 PREFIXED_OFN = """Prefix(:=<http://example.org/onto#>)

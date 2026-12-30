@@ -571,8 +571,9 @@ def main(
             ontology_uri, owl_url_or_path, sqlite_file, verbose, exact_class_labels
         )
         reasoner = SyncReasoner(ontology=owl_url_or_path, reasoner="ELK")
-        definition_properties, _ = resolve_definition_properties(
-            handler, ontology, owl_url_or_path, configuration_file, verbose
+        # The handler holds the py-horned-owl ontology; `ontology` is owlready2's
+        definition_properties = resolve_definition_properties(
+            handler, handler.ontology, configuration_file, verbose
         )
         if by_id:
             class_iri = ontology_namespace_baseuri + class_reference
@@ -694,8 +695,9 @@ def main(
         handler, ontology = get_owlready2_ontology(
             ontology_uri, owl_url_or_path, sqlite_file
         )
-        definition_properties, _ = resolve_definition_properties(
-            handler, ontology, owl_url_or_path, configuration_file, verbose
+        # The handler holds the py-horned-owl ontology; `ontology` is owlready2's
+        definition_properties = resolve_definition_properties(
+            handler, handler.ontology, configuration_file, verbose
         )
         if by_id:
             class_iri = ontology_namespace_baseuri + class_reference
