@@ -13,10 +13,10 @@ from io import StringIO
 import click
 import os
 import re
+import sys
 from subprocess import CompletedProcess
 from click import Choice
-from typing import List, Iterable
-import tracemalloc
+from typing import List
 
 import pyhornedowl
 from pyhornedowl.model import (
@@ -452,13 +452,15 @@ def main(
                 OWL_DSL.OWL_DSL_000001,
                 OWL_DSL.OWL_DSL_000002,
                 OWL_DSL.OWL_DSL_000003,
-            }.intersection(graph.predicates(iri, unique=True))
+            }.intersection(graph.predicates(URIRef(iri), unique=True))
             annotations = (
                 "Has CNL annotations" if cnl_annotations else "(no CNL annotations)"
             )
             if label is None and (
                 (is_property and not cnl_annotations) or not is_property
             ):
+                if sys.stdin is None or not sys.stdin.isatty():
+                    return (f"Identified {iri} ({label})",)
                 if iri.startswith(handler.ontology_namespace):
                     local_name = iri.split(handler.ontology_namespace)[-1]
                     template = ""

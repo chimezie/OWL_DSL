@@ -308,10 +308,6 @@ def test_control_lint_of_a_fully_labelled_ontology_does_not_prompt(tmp_path):
     assert lint(p).exit_code == 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="lint_ontology prompts (input()) for every unlabelled term and aborts without a terminal",
-)
 def test_lint_reports_unlabelled_terms_without_a_terminal(tmp_path):
     """
     ``lint_ontology`` asks for input for each unlabelled term, and aborts when there is no terminal
@@ -369,10 +365,6 @@ owl_dsl:OWL_DSL_000001 a owl:AnnotationProperty ; rdfs:label "singular phrase" .
 """
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="lint_ontology looks up a property's phrase templates by str, not by URIRef",
-)
 def test_lint_recognizes_existing_phrase_templates(tmp_path):
     """
     ``lint_ontology`` does not see the phrase templates that a property already has
