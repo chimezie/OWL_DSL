@@ -48,10 +48,11 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install -e ".[test]"
+        pip install -e ".[test,nlp]"
+        python -m spacy download en_core_web_sm
 
     - name: Run tests with coverage
-      run: pytest --cov=owl_dsl --cov-report=term --cov-fail-under=45
+      run: pytest -rs --cov=owl_dsl --cov-report=term --cov-fail-under=45
 
   publish:
     name: Publish to PyPI
