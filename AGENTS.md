@@ -163,6 +163,7 @@ fix is complete. Write it as follows.
   with absolute paths in `b <path>:<line>, <condition>`, and print the documented expressions. Record the values it
   prints, not the values you expect. Keep that check as a script in `tests/debug_cues/` (one per issue, for example
   `check_s3.py`), so the cues can be re-verified after the code moves.
+- These scripts are local debugging aids: git ignores the folder, so never commit them, and do not mention them in docstrings or issues.
 - **Name the commit** that the line numbers and values were recorded on. Run Black before recording them. After each
   merge, rerun the cue scripts and correct the cues of the issues that are still open.
 - **Verify the "after" values too.** Apply a trial fix in a scratch copy, never in the repository, and run every

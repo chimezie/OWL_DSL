@@ -10,7 +10,6 @@ after the fixes. The number of the GitHub issue is beside each test.
 3. `test_annotations_are_read_from_non_rdf_serializations` (issue #5)
 
 A fourth hot spot, issue #4 (indexes), shows only as time on a large ontology. It has no test;
-`tests/debug_cues/measure_open_without_indexes.py` measures it instead.
 """
 
 from collections import Counter
