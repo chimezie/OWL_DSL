@@ -459,22 +459,19 @@ Description Logic Programming (DLP) system and renders each rule as a CNL senten
 
 ```bash
 $ owl_dsl.render_rules --help
-Usage: owl_dsl.render_rules [OPTIONS] [OWL_URL_OR_PATH]
+Usage: owl_dsl.render_rules [OPTIONS] OWL_PATH
 
   Render Horn rules extracted from an OWL ontology as CNL sentences.
 
-  Loads the ontology from OWL_URL_OR_PATH (a file path or URL) or from a
-  previously-populated SQLite backend (--sqlite-file), extracts Horn rules
-  via FuXi's DLP system, and prints each rule as a natural-language sentence.
+  Loads the ontology from the file OWL_PATH, extracts Horn rules via FuXi's
+  DLP system, and prints each rule as a natural-language sentence.
 
 Options:
-  --ontology-uri TEXT             URI of the ontology. Inferred from the OWL
-                                  file when a local path is given.
+  --ontology-uri TEXT             URI of the ontology. Read from the OWL file
+                                  when omitted.
   --ontology-namespace-baseuri TEXT
                                   Base URI of the ontology namespace. Defaults
                                   to --ontology-uri when omitted.
-  --sqlite-file TEXT              SQLite backend file for an already-loaded
-                                   world.
   --configuration-file TEXT       YAML configuration file for CNL rendering
                                   (same format as owl_dsl.review). Supplements
                                   ontology-embedded OWL_DSL_* annotations,
@@ -485,15 +482,10 @@ Options:
   --verbose / --no-verbose
   --help                          Show this message and exit.
 
-  Example (from file):
+  Example:
     owl_dsl.render_rules --ontology-uri http://example.org/ \
         --ontology-namespace-baseuri http://example.org/ \
         path/to/my.owl
-
-  Example (from SQLite world):
-    owl_dsl.render_rules --ontology-uri http://example.org/ \
-        --ontology-namespace-baseuri http://example.org/ \
-        --sqlite-file my_world.sqlite
 ```
 
 Derived predicates are identified automatically from the rule heads; hybrid predicates
@@ -510,8 +502,8 @@ The `RuleRenderer` class extends `CNLRenderer` to render FuXi Horn rules as CNL 
 
 A Horn rule `{ body } => { head }` is rendered as:
 
-- `"Every <Class> <phrase>."` — when the body is a single `rdf:type` assertion (universal rule).
-- `"If <body phrases>, then <head phrase>."` — when the body is a conjunction of property triples.
+- `"Every <Class> <phrase>."` — when the body is a single `rdf:type` assertion about a variable, and the whole head is about that variable (universal rule).
+- `"If <body phrases>, then <head phrase>."` — for every other rule.
 
 ### Example
 

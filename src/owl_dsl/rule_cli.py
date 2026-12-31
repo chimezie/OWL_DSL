@@ -1,6 +1,10 @@
 #!/usr/bin/env python
 """CLI entry point for ``owl_dsl.render_rules``.
 
+py-horned-owl opens the ontology, once. ``RuleRenderer`` uses that object, and
+FuXi gets the same axioms as an rdflib graph. The command does no reasoning, so
+it needs neither owlready2 nor its SQLite file.
+
 Extracts Horn rules from an OWL ontology using FuXi's Description Logic
 Programming (DLP) system and renders each rule as a Controlled Natural
 Language (CNL) sentence via :class:`~owl_dsl.rule_renderer.RuleRenderer`.
@@ -22,13 +26,14 @@ the YAML file is used as fallback.
 """
 
 import click
-from rdflib import RDF, URIRef
-from owlready2 import World, default_world
+from pyhornedowl import PyIndexedOntology
+from rdflib import RDF, Graph, URIRef
 
 from fuxi.Horn.PositiveConditions import Uniterm
 from fuxi.LP import identify_hybrid_predicates
 from fuxi.Rete.RuleStore import setup_rule_store
 
+from owl_dsl import load_ontology
 from owl_dsl.annotations import resolve_definition_properties
 from owl_dsl.rule_renderer import RuleRenderer
 
@@ -43,12 +48,22 @@ def _is_subclass_rule(rule) -> bool:
     )
 
 
+def _as_rdflib_graph(ontology: PyIndexedOntology) -> Graph:
+    """Return the axioms of *ontology* as the rdflib graph that FuXi needs.
+
+    Going through py-horned-owl, and not through the file, lets the command read
+    every format that py-horned-owl does. rdflib alone cannot read OWL functional
+    syntax or OWL/XML.
+    """
+    return Graph().parse(data=ontology.save_to_string("owl"), format="xml")
+
+
 @click.command()
 @click.option(
     "--ontology-uri",
     type=str,
     default=None,
-    help="URI of the ontology. Inferred from the OWL file when a local path is given.",
+    help="URI of the ontology. Read from the OWL file when omitted.",
 )
 @click.option(
     "--ontology-namespace-baseuri",
@@ -56,12 +71,6 @@ def _is_subclass_rule(rule) -> bool:
     default=None,
     help="Base URI of the ontology namespace passed to RuleRenderer. "
     "Defaults to --ontology-uri when omitted.",
-)
-@click.option(
-    "--sqlite-file",
-    type=str,
-    default=None,
-    help="SQLite backend file for an already-loaded owlready2 world.",
 )
 @click.option(
     "--configuration-file",
@@ -76,67 +85,36 @@ def _is_subclass_rule(rule) -> bool:
     help="Skip pure rdf:type → rdf:type rules (already covered by OWL class rendering).",
 )
 @click.option("--verbose/--no-verbose", default=False)
-@click.argument("owl_url_or_path", required=False)
+@click.argument("owl_path", type=click.Path(exists=True, dir_okay=False))
 def main(
     ontology_uri,
     ontology_namespace_baseuri,
-    sqlite_file,
     configuration_file,
     skip_subclass_rules,
     verbose,
-    owl_url_or_path,
+    owl_path,
 ):
     """Render Horn rules extracted from an OWL ontology as CNL sentences.
 
-    Loads the ontology from OWL_URL_OR_PATH (a file path or URL) or from a
-    previously-populated SQLite backend (--sqlite-file), extracts Horn rules
-    via FuXi's DLP system, and prints each rule as a natural-language sentence.
+    Loads the ontology from the file OWL_PATH, extracts Horn rules via FuXi's
+    DLP system, and prints each rule as a natural-language sentence.
 
     Derived predicates are identified automatically from the rule heads;
     hybrid predicates (those that appear both as derived and as direct facts)
     are reported when --verbose is set.
 
     \b
-    Example (from file):
+    Example:
         owl_dsl.render_rules \\
             --ontology-uri http://example.org/ \\
             --ontology-namespace-baseuri http://example.org/ \\
             path/to/my.owl
-
-    \b
-    Example (from SQLite world):
-        owl_dsl.render_rules \\
-            --ontology-uri http://example.org/ \\
-            --ontology-namespace-baseuri http://example.org/ \\
-            --sqlite-file my_world.sqlite
     """
     # --- Load ontology ---
-    if sqlite_file:
-        if not ontology_uri:
-            raise click.UsageError(
-                "--ontology-uri is required when using --sqlite-file."
-            )
-        default_world.set_backend(filename=sqlite_file)
-        ontology = default_world.ontologies.get(ontology_uri)
-        if ontology is None:
-            raise click.ClickException(
-                f"Ontology '{ontology_uri}' not found in '{sqlite_file}'. "
-                "Load it first with: owl_dsl.review --action load_owl ..."
-            )
-        ont_graph = default_world.as_rdflib_graph()
-    elif owl_url_or_path:
-        world = World()
-        ontology = world.get_ontology(owl_url_or_path)
-        ontology.load()
-        ont_graph = world.as_rdflib_graph()
-        if not ontology_uri:
-            ontology_uri = ontology.base_iri
-        if not ontology_namespace_baseuri:
-            ontology_namespace_baseuri = ontology_uri
-    else:
-        raise click.UsageError(
-            "Provide either --sqlite-file or a positional OWL_URL_OR_PATH argument."
-        )
+    ontology = load_ontology(owl_path)
+    ont_graph = _as_rdflib_graph(ontology)
+    ontology_uri = ontology_uri or str(ontology.get_iri() or "")
+    ontology_namespace_baseuri = ontology_namespace_baseuri or ontology_uri
 
     if verbose:
         print(f"Ontology loaded: {ontology_uri}")
@@ -169,9 +147,7 @@ def main(
 
     # --- Configure renderer (ontology annotations win, YAML file as fallback) ---
     renderer = RuleRenderer(ontology, ontology_namespace_baseuri, verbose=verbose)
-    resolve_definition_properties(
-        renderer, renderer.ontology, configuration_file, verbose
-    )
+    resolve_definition_properties(renderer, ontology, configuration_file, verbose)
 
     # --- Render rules ---
     rendered = 0
