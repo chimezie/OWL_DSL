@@ -12,11 +12,14 @@ tests pass, and guard the defects that are fixed.
 1. `test_render_rules_words_the_rules_of_an_owl_file` (issue #20, open): the command crashes on every ontology.
 2. `test_a_subclass_rule_reads_as_an_english_sentence` (issue #17, fixed): a stray variable appeared in the sentence for
    a subclass rule.
-3. `test_a_rule_with_an_existential_head_is_worded` (issue #19, open): the conclusion of the rule is worded `None`.
+3. `test_a_rule_with_an_existential_head_is_worded` (issue #19, fixed): the conclusion of the rule was worded `None`.
+   `test_an_unknown_rule_component_raises_an_error` guards against the same mistake for other kinds of conclusion.
 4. `test_a_property_head_keeps_its_subject_after_a_property_body` (issue #18, fixed): the conclusion did not say what it
    is about.
 5. `test_a_conclusion_about_something_else_is_a_conditional` (fixed): "Every heart ..." went on with a conclusion about
    something other than the heart.
+6. `test_every_is_not_used_if_it_hides_what_the_rule_is_about` (fixed): "Every ..." left a variable unexplained, or made
+   a rule about one thing sound like a rule about all of its kind.
 
 Built-ins, and rule bodies that mix classes and properties, are covered in `test_rule_renderer_n3_gaps.py`.
 """
@@ -27,6 +30,7 @@ import pyhornedowl
 import pytest
 from click.testing import CliRunner
 from fuxi.Horn.HornRules import horn_from_n3
+from fuxi.Horn.PositiveConditions import Or
 from rdflib import Graph
 
 from owl_dsl.rule_cli import main
@@ -174,14 +178,6 @@ def test_render_rules_words_the_rules_of_an_owl_file(owl_file):
          explains the unclear message.
        - After the fix: still stops, but does not raise.
 
-    ## Layers
-
-    With this fixed, the command finishes, but some of its sentences are wrong. These are separate defects:
-
-    1. Subclass rules, with `--no-skip-subclass-rules`: `test_a_subclass_rule_reads_as_an_english_sentence`.
-    2. Bodies that mix classes and properties:
-       `test_rule_renderer_n3_gaps.py::test_a_body_with_class_memberships_and_properties_is_a_conditional`.
-
     Replicating test: `tests/test_rule_cli_issues.py::test_render_rules_words_the_rules_of_an_owl_file`
     """
     result = CliRunner().invoke(main, [str(owl_file)], catch_exceptions=False)
@@ -233,115 +229,94 @@ def test_a_subclass_rule_reads_as_an_english_sentence(owl_file):
 # --- 3. existential heads ---------------------------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="render_rule_component has no case for Exists",
+@pytest.mark.parametrize(
+    "rule, sentence",
+    [
+        (
+            "{ ?x a :Heart } => { ?x :locatedIn _:y . _:y a :Organ }",
+            "Every heart has some organ as their location.",
+        ),
+        (
+            "{ ?x :locatedIn ?z } => { ?x :near _:y . _:y a :Organ }",
+            "If ?x has ?z as their location, then ?x has some organ as their near.",
+        ),
+        (
+            "{ ?x a :Heart } => { ?x :locatedIn _:y }",
+            "Every heart has something as their location.",
+        ),
+        (
+            "{ ?x a :Heart } => { ?x :locatedIn _:y . _:y a :Organ . _:y :near _:z . _:z a :Disease }",
+            "Every heart has some organ as their location and some organ has some disease as their near.",
+        ),
+        (
+            "{ ?x a :Heart } => { _:y a :Organ }",
+            "If ?x is a heart, then there is some organ.",
+        ),
+        (
+            "{ ?x a :Heart } => { ?x a :Organ . _:y a :Disease }",
+            "Every heart is an organ and there is some disease.",
+        ),
+    ],
+    ids=[
+        "class",
+        "conditional",
+        "no-class",
+        "two-unnamed",
+        "only-a-class",
+        "not-mentioned",
+    ],
 )
-def test_a_rule_with_an_existential_head_is_worded(owl_file):
+def test_a_rule_with_an_existential_head_is_worded(owl_file, rule, sentence):
     """
-    `RuleRenderer`: a rule with an existential head is worded "Every heart None."
+    `RuleRenderer`: a rule with an existential head was worded "Every heart None."
 
-    **Severity:** Medium (the sentence loses the rule's conclusion) · **Component:** `owl_dsl.rule_renderer`
-    (`render_rule_component`) · **Issue:** #19
+    **Issue:** #19 (fixed)
 
-    ## Summary
+    ## What was wrong
 
-    A rule can conclude that something exists: "every heart is located in some organ". In N3, the head then contains a
-    blank node, and FuXi represents it as an `Exists`. The renderer does not know this kind of head, and writes `None`
-    in its place, without an error. FuXi's translation from OWL drops such rules today, so only rules written in N3 show
-    the defect. It will also affect ontologies once FuXi keeps their existentials.
+    A rule can conclude that something exists: "every heart is located in some organ". The renderer wrote `None` in the
+    place of such a conclusion, without an error. FuXi's translation from OWL drops these rules today, so only rules
+    written in N3 showed the defect.
 
-    ## Steps to reproduce
-
-    With the ontology in this file, saved as `onto.owl`:
-
-    ```python
-    from io import StringIO
-    import pyhornedowl
-    from fuxi.Horn.HornRules import horn_from_n3
-    from owl_dsl.rule_renderer import RuleRenderer
-
-    renderer = RuleRenderer(pyhornedowl.open_ontology('onto.owl'), 'http://example.org/')
-    rule, = horn_from_n3(StringIO(
-        '@prefix : <http://example.org/> . { ?x a :Heart } => { ?x :locatedIn _:y . _:y a :Organ } .'))
-    print(renderer.render_rule(rule))
-    ```
-
-    ## Expected
-
-    A sentence that states the conclusion, such as "Every heart has some organ as their location."
-
-    ## Actual
-
-    `Every heart None.`
-
-    ## What the test exercises
-
-    It renders the rule above. It checks that the sentence mentions the property and the class in the head, and does not
-    contain `None`. The exact wording is left open.
-
-    ## Root cause
+    ## Why it happened
 
     A *rule* such as `{ ?x a :Heart } => { ?x a :Organ }` has a *body*, the conditions before the arrow, and a *head*,
     the conclusion after it. The library FuXi reads the rule, and `RuleRenderer` words it: `render_rule_component`
     words one part at a time, and `render_rule` joins the text of the body and the text of the head into a sentence.
 
     The head of this rule speaks of something that it does not name: "some organ". In N3 this is a blank node, `_:y`,
-    and FuXi gives such a head as an `Exists`. `render_rule_component` has a branch for a single statement (`Uniterm`)
-    and one for several (`And`). An `Exists` matches neither, so the method ends without a `return`, and Python returns
-    `None`. This is the defect. `render_rule` then writes that `None` into the sentence, so no error is raised.
+    and FuXi gives such a head as an `Exists`. `render_rule_component` had no branch for it. The method ended without a
+    `return`, so Python returned `None`, and `render_rule` wrote that into the sentence.
 
-    ## How the failure appears
+    ## What the test exercises
 
-    The test fails with an `AssertionError` that shows "None" in the sentence.
-
-    ## How to fix
-
-    `render_rule_component` needs a branch for `Exists`, which is in `fuxi.Horn.PositiveConditions`:
-
-    * Its `formula` is a `Uniterm` or an `And`, and its `declare` holds the blank nodes.
-    * Word a blank node by the class that the head gives it ("some organ"), as `CNLRenderer` words an existential
-      restriction. Decide what to write if the head gives it no class.
-    * After "Every heart", the head must not name `?x` again (issue #17).
-    * Let any other component raise an error that names its type, so that a missing branch cannot pass unnoticed.
-
-    ## Debugging
-
-    ### How to run it
-
-    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with `--runxfail`
-    under *Additional Arguments*, so that the `xfail` marker does not hide the failure. Rerun the test until it passes:
-
-        until uv run pytest 'tests/test_rule_cli_issues.py::test_a_rule_with_an_existential_head_is_worded' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
-
-    ### Breakpoints
-
-    The line numbers are those of commit 89b6fdf. They move as you edit, so search for the code shown. Both are in
-    `src/owl_dsl/rule_renderer.py`.
-
-    1. **No branch matches.** Line 239, `render_rule_component`, `elif isinstance(rule_component, And):`. Condition:
-       `not isinstance(rule_component, And)`. This is the last kind that the method knows.
-       - `type(rule_component).__name__` is `'Exists'`.
-       - `rule_component.formula` is an `And` of two statements about the same unnamed thing. This is the conclusion
-         that must reach the sentence.
-       - `rule_component.declare` is a set with one blank node. FuXi makes up its long name, which must not appear in
-         the sentence.
-       - Step over the line. The method ends, and returns `None` to the caller. **This is the defect.**
-       - After the fix: no longer stops, if the new branch comes before this line.
-    2. **The missing conclusion.** Line 111, `render_rule`, `if body.startswith("Every ")`. No condition. This line
-       only shows the defect.
-       - `body` is `'Every heart'`, now and after the fix.
-       - `head` is `None` now. After the fix, it is a phrase, such as `'has some organ as their location'`.
-       - After the fix: still stops.
-
-    Replicating test: `tests/test_rule_cli_issues.py::test_a_rule_with_an_existential_head_is_worded`
+    It renders rules whose heads speak of something unnamed, and compares each whole sentence: with a class for the
+    unnamed thing, after an "If ..." body, without a class, with two unnamed things, with nothing but the class, and
+    with an unnamed thing that no other statement mentions.
     """
     renderer = RuleRenderer(pyhornedowl.open_ontology(str(owl_file)), BASE)
-    n3 = f"@prefix : <{BASE}> . {{ ?x a :Heart }} => {{ ?x :locatedIn _:y . _:y a :Organ }} ."
-    (rule,) = horn_from_n3(StringIO(n3))
-    sentence = renderer.render_rule(rule)
-    assert "None" not in sentence and "location" in sentence and "organ" in sentence
+    (clause,) = horn_from_n3(StringIO(f"@prefix : <{BASE}> . {rule} ."))
+    assert renderer.render_rule(clause) == sentence
+
+
+def test_an_unknown_rule_component_raises_an_error(owl_file):
+    """
+    `RuleRenderer`: a part of a rule that the renderer does not know was worded `None`
+
+    **Issue:** #19 (fixed)
+
+    ## What was wrong, and why
+
+    `render_rule_component` returned `None` for every kind of rule component without a branch of its own, so the
+    sentence lost that part without an error. Issue #8 (built-ins) and issue #19 (`Exists`) both arose in this way.
+
+    ## What the test exercises
+
+    It gives the renderer a disjunction (`Or`), which has no wording, and expects an error that names it.
+    """
+    renderer = RuleRenderer(pyhornedowl.open_ontology(str(owl_file)), BASE)
+    with pytest.raises(NotImplementedError, match="Or"):
+        renderer.render_rule_component(Or([]))
 
 
 # --- 4. property heads after a property body --------------------------------------------------------------------------
@@ -442,3 +417,53 @@ def test_a_conclusion_about_something_else_is_a_conditional(owl_file, head, conc
         StringIO(f"@prefix : <{BASE}> . {{ ?x a :Heart }} => {{ {head} }} .")
     )
     assert renderer.render_rule(rule) == f"If ?x is a heart, then {conclusion}."
+
+
+# --- 6. rules that "Every ..." does not suit --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "rule, sentence",
+    [
+        (
+            "{ ?x a :Heart } => { ?x :near ?x }",
+            "If ?x is a heart, then ?x has ?x as their near.",
+        ),
+        (
+            "{ ?x a :Heart } => { ?x :locatedIn _:y . _:y a :Organ . _:y :near ?x }",
+            "If ?x is a heart, then ?x has some organ as their location and some organ has ?x as their near.",
+        ),
+        (
+            "{ :Heart a :Organ } => { :Heart :near :Organ }",
+            "If heart is an organ, then heart has organ as their near.",
+        ),
+    ],
+    ids=["reflexive", "mentioned-by-something-unnamed", "individual"],
+)
+def test_every_is_not_used_if_it_hides_what_the_rule_is_about(owl_file, rule, sentence):
+    """
+    `RuleRenderer`: "Every ..." hid what a rule is about
+
+    **Issue:** none. It was found while issues #17 to #19 were being fixed, and is fixed with them.
+
+    ## What was wrong
+
+    * `{ ?x a :Heart } => { ?x :near ?x }` was worded "Every heart has ?x as their near." The sentence does not say what
+      `?x` is.
+    * `{ :Heart a :Organ } => { :Heart :near :Organ }` was worded "Every organ has organ as their near." This is false:
+      the rule is only about `:Heart`, and not about every organ.
+
+    ## Why it happened
+
+    "Every heart ..." takes the place of the variable `?x`, so `?x` must not occur in the rest of the sentence. It also
+    speaks of all hearts, so it suits only a body about a variable, and not one about a particular thing. The renderer
+    checked neither when it chose this form.
+
+    ## What the test exercises
+
+    It renders the two rules above, and one in which something unnamed refers back to `?x`. It expects the form "If ...,
+    then ...", and compares each whole sentence.
+    """
+    renderer = RuleRenderer(pyhornedowl.open_ontology(str(owl_file)), BASE)
+    (clause,) = horn_from_n3(StringIO(f"@prefix : <{BASE}> . {rule} ."))
+    assert renderer.render_rule(clause) == sentence

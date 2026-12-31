@@ -16,7 +16,7 @@ from pyhornedowl import PyIndexedOntology
 from rdflib import BNode, RDF, RDFS, URIRef, Variable
 
 from fuxi.Horn import PositiveConditions
-from fuxi.Horn.PositiveConditions import And, Uniterm
+from fuxi.Horn.PositiveConditions import And, Exists, Uniterm
 
 from owl_dsl import prefix_with_indefinite_article, pretty_print_list
 from owl_dsl.renderer import CNLRenderer, RDFS_LABEL
@@ -218,13 +218,17 @@ class RuleRenderer(CNLRenderer):
     def subject_named_by_every(self, rule) -> Variable | None:
         """Return the variable that ``"Every …"`` names in the sentence for *rule*.
 
-        ``"Every heart …"`` suits a rule only if its body is a single class
-        membership, such as ``?x a :Heart``, and its head is about the same
-        ``?x``.  A head about something else needs the conditional form: ``"If ?x
-        is a heart, then …"``.
+        ``"Every heart …"`` takes the place of ``?x``, so it suits a rule only if:
 
-        Statements about a blank node do not count, because they only describe
-        something unnamed that another statement of the head mentions.
+        * the body is a single class membership of a variable, such as
+          ``?x a :Heart``;
+        * every statement of the head has the same ``?x`` as its subject;
+        * the head does not mention ``?x`` anywhere else.
+
+        Any other rule needs the conditional form: ``"If ?x is a heart, then …"``.
+
+        The subject may also be a blank node, because such a statement only
+        describes something unnamed that another statement of the head mentions.
 
         Args:
             rule: A FuXi ``HornClause``.
@@ -237,12 +241,22 @@ class RuleRenderer(CNLRenderer):
         if not (isinstance(body, Uniterm) and self.is_class_membership_uniterm(body)):
             return None
         subject = body.arg[0]
+        statements = list(rule.formula.head)  # a single Uniterm yields itself
         head_subjects = {
             statement.arg[0]
-            for statement in rule.formula.head  # a Uniterm yields itself
+            for statement in statements
             if not isinstance(statement.arg[0], BNode)
         }
-        return subject if head_subjects == {subject} else None
+        is_mentioned_again = any(
+            subject in statement.arg[1:] for statement in statements
+        )
+        return (
+            subject
+            if isinstance(subject, Variable)
+            and head_subjects == {subject}
+            and not is_mentioned_again
+            else None
+        )
 
     def get_term_label(self, term: str) -> str:
         """Return the ``rdfs:label`` of an ontology entity identified by IRI.
@@ -283,11 +297,11 @@ class RuleRenderer(CNLRenderer):
         named_subject: Variable | None = None,
         body_variables: list[Variable] | None = None,
         rendering_body: bool = False,
-        in_conjunction: bool = False,
+        unnamed: dict[BNode, str] | None = None,
     ) -> str:
         """Recursively render one component of a Horn rule body or head.
 
-        Handles two structural cases:
+        Handles these structural cases:
 
         **Single Uniterm** — a triple pattern ``(subject, predicate, object)``:
 
@@ -307,9 +321,17 @@ class RuleRenderer(CNLRenderer):
 
             "?x has ?y as their parent and ?y has ?z as their sister"
 
+        **Built-in (N3Builtin)** — a comparison, worded with
+        :data:`N3_BUILTIN_PHRASES`.
+
+        **Existential (Exists)** — statements about something unnamed, which is
+        worded by its class: ``"?x has some organ as their location"``.
+
         Args:
-            rule_component: A :class:`~fuxi.Horn.PositiveConditions.Uniterm` or
-                :class:`~fuxi.Horn.PositiveConditions.And`.
+            rule_component: A :class:`~fuxi.Horn.PositiveConditions.Uniterm`,
+                :class:`~fuxi.Horn.PositiveConditions.And`,
+                :class:`~fuxi.Horn.PositiveConditions.Exists` or
+                :class:`~fuxi.Rete.RuleStore.N3Builtin`.
             named_subject: The variable that the body names with ``"Every …"``,
                 such as ``?x`` in ``"Every heart"``.  The body is worded in this
                 way only if its subject is this variable.  A statement
@@ -321,15 +343,15 @@ class RuleRenderer(CNLRenderer):
             rendering_body: ``True`` when rendering the body fragment; affects
                 whether class-membership Uniterms emit ``"Every …"`` vs.
                 ``"a(n) …"``.
-            in_conjunction: ``True`` when *rule_component* is a member of an
-                ``And``, rather than the whole body or head.  A class
-                membership in a body is then worded ``"?x is a(n) …"``, because
-                ``"Every …"`` is right only when it is the whole body.  Unlike
-                *named_subject*, which is about the whole rule, this
-                describes the component itself.
+            unnamed: The words for the blank nodes of an ``Exists``, such as
+                ``"some organ"``.  See :meth:`render_condition_argument`.
 
         Returns:
             The rendered phrase fragment (no trailing punctuation).
+
+        Raises:
+            NotImplementedError: If there is no wording for this kind of
+                component, or for the operator of a built-in.
 
         Note:
             If a property predicate has no CNL template in
@@ -341,18 +363,14 @@ class RuleRenderer(CNLRenderer):
             object_term = rule_component.arg[-1]
             if self.is_class_membership_uniterm(rule_component):
                 class_label = self.get_term_label(object_term)
-                if (
-                    rendering_body
-                    and not in_conjunction
-                    and rule_component.arg[0] == named_subject
-                ):
+                if rendering_body and rule_component.arg[0] == named_subject:
                     # Universal antecedent: "Every <C>"
                     return f"Every {class_label}"
                 else:
                     # "?x is a(n) <C>", or "is a(n) <C>" if "Every ..." has named ?x
                     subject = rule_component.arg[0]
                     subject_prefix = (
-                        f"{self.render_condition_argument(subject)} "
+                        f"{self.render_condition_argument(subject, unnamed)} "
                         if subject != named_subject
                         else ""
                     )
@@ -367,13 +385,13 @@ class RuleRenderer(CNLRenderer):
                 subject, object_ = rule_component.arg
                 # Leave the subject out only if "Every <C>" has already named it.
                 subject_prefix = (
-                    f"{self.render_condition_argument(subject)} "
+                    f"{self.render_condition_argument(subject, unnamed)} "
                     if subject != named_subject
                     else ""
                 )
                 return (
                     f"{subject_prefix}"
-                    f"{custom_phrases[0].format(self.render_condition_argument(object_))}"
+                    f"{custom_phrases[0].format(self.render_condition_argument(object_, unnamed))}"
                 )
         elif isinstance(rule_component, N3Builtin):
             if rule_component.uri not in N3_BUILTIN_PHRASES:
@@ -387,6 +405,37 @@ class RuleRenderer(CNLRenderer):
             )
             return built_in_phrase
 
+        elif isinstance(rule_component, Exists):
+            unnamed = dict.fromkeys(rule_component.declare, "something")
+            statements = []
+            classified = []  # the unnamed things with a class, in the order of the head
+            for statement in rule_component.formula:  # a Uniterm yields itself
+                subject = statement.arg[0]
+                if (
+                    self.is_class_membership_uniterm(statement)
+                    and unnamed.get(subject) == "something"
+                ):
+                    # The first class of an unnamed thing gives its words, and needs no
+                    # statement of its own.
+                    unnamed[subject] = f"some {self.get_term_label(statement.arg[-1])}"
+                    classified.append(subject)
+                else:
+                    statements.append(statement)
+            fragments = [
+                self.render_rule_component(
+                    statement, named_subject=named_subject, unnamed=unnamed
+                )
+                for statement in statements
+            ]
+            # Say that an unnamed thing exists if no other statement mentions it.
+            mentioned = {term for statement in statements for term in statement.arg}
+            fragments += [
+                f"there is {unnamed[node]}"
+                for node in classified
+                if node not in mentioned
+            ]
+            return pretty_print_list(fragments, and_char=", and ")
+
         elif isinstance(rule_component, And):
             fragments: list[str] = []
             processed_conditions: set[int] = set()
@@ -398,7 +447,7 @@ class RuleRenderer(CNLRenderer):
                         i,
                         named_subject=named_subject,
                         rendering_body=rendering_body,
-                        in_conjunction=True,
+                        unnamed=unnamed,
                     ),
                     i,
                 )
@@ -445,6 +494,10 @@ class RuleRenderer(CNLRenderer):
 
             return pretty_print_list(fragments, and_char=", and ")
 
+        raise NotImplementedError(
+            f"No wording for this kind of rule component: {type(rule_component).__name__}"
+        )
+
     def is_class_membership_uniterm(self, rule_component: Uniterm) -> bool:
         """Return ``True`` if *rule_component* asserts ``rdf:type`` membership.
 
@@ -474,7 +527,9 @@ class RuleRenderer(CNLRenderer):
         """
         return rule_component.op == RDF.type
 
-    def render_condition_argument(self, object_term) -> str:
+    def render_condition_argument(
+        self, object_term, unnamed: dict[BNode, str] | None = None
+    ) -> str:
         """Render a single Uniterm argument as a CNL token.
 
         Variables become ``"?<name>"``; IRI terms are looked up in the ontology
@@ -482,9 +537,12 @@ class RuleRenderer(CNLRenderer):
 
         Args:
             object_term: A :class:`rdflib.Variable` or an IRI string/URIRef.
+            unnamed: The words for each blank node of an ``Exists``: its class,
+                such as ``"some organ"``, or ``"something"`` if it has none.
 
         Returns:
-            ``"?<name>"`` for variables; the entity's ``rdfs:label`` for IRIs.
+            ``"?<name>"`` for variables; the entity's ``rdfs:label`` for IRIs;
+            the words in *unnamed* for blank nodes.
 
         Examples:
             >>> from rdflib import Variable
@@ -493,6 +551,8 @@ class RuleRenderer(CNLRenderer):
             >>> RuleRenderer.render_condition_argument(renderer, Variable("x"))
             '?x'
         """
+        if unnamed and object_term in unnamed:
+            return unnamed[object_term]
         return (
             n3_function_phrase(
                 object_term.function,
