@@ -181,5 +181,7 @@ fix is complete. Write it as follows.
   that change the same function share a branch.
 - **Before pushing a fix**, run `git show --stat HEAD` and confirm that it lists both the library file and the test file.
   Wait for `gh pr checks --watch` before merging.
-- **When the test is fixed**, remove its `xfail` marker, shorten `## Debugging` to one line that names the fix, delete its
-  cue script, and correct any introduction that still says the test fails.
+- **When the test is fixed**, remove its xfail marker, delete its cue script, and reduce its docstring to the issue as it originally was: what was wrong, why, and what the test exercises. Leave out debugging, cues and the fix, which the commit covers. Correct any introduction that still says the test fails.
+- **Explain the obvious alternative.** If an existing argument or helper looks sufficient, say why it is or is not.
+- **Separate needed changes from optional ones**, and say what must be deleted.
+- **Read the output, not only the test result**. Give the exact output to expect, and say when a test passes with a wrong one. Try variations of the input, such as another order, on the trial fix.
