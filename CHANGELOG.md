@@ -35,7 +35,24 @@ The 1.0 release marks a fundamental shift from a lightweight rendering utility t
   `owl_dsl.PyHornedOWLUndeclaredPropertyException`, which says how to avoid the
   error. It is a `ValueError`, like the unclear error it replaces.
 
+- `RuleRenderer.render_rule_component` takes `named_subject` instead of
+  `body_is_conjunction`, and raises a `NotImplementedError` for a part of a rule
+  that it cannot word. It used to write `None` into the sentence.
+- "Every ..." is used only if the whole conclusion of a rule is about the member
+  of the class. Other rules read "If ..., then ...".
+- FuXi 2.1.0 or later is required. Calculations in rules, such as `math:sum`,
+  need a FuXi later than 2.1.0.
+
 ### Fixed
+- `RuleRenderer` words the N3 built-ins (`math:`, `string:` and `log:`
+  comparisons) and the calculations in them. They became `None` or raised an
+  error (#8).
+- A rule body that mixes classes and properties reads "If ..., then ..." (#8).
+- The sentence for a subclass rule no longer contains a variable: "Every heart is
+  an organ." (#17).
+- The conclusion of a rule from one property to another names its subject (#18).
+- A conclusion about something unnamed is worded: "Every heart has some organ as
+  their location." It used to be `None` (#19).
 - Ontologies in OWL functional syntax and OWL/XML can be rendered. They used to
   stop with a `ParserError` (#5).
 - `OWL_DSL_000006` on an ontology no longer raises an `AttributeError`.

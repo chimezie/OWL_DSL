@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fuxi.Rete.BuiltinPredicates import LOG_NS, MATH_NS, STRING_NS, Expression
+from fuxi.Rete.BuiltinPredicates import LOG_NS, MATH_NS, STRING_NS
 from fuxi.Rete.RuleStore import N3Builtin
 from pyhornedowl import PyIndexedOntology
 from rdflib import BNode, RDF, RDFS, URIRef, Variable
@@ -21,6 +21,15 @@ from fuxi.Horn.PositiveConditions import And, Exists, Uniterm
 from owl_dsl import prefix_with_indefinite_article, pretty_print_list
 from owl_dsl.renderer import CNLRenderer, RDFS_LABEL
 from rdflib.term import Literal
+
+try:
+    from fuxi.Rete.BuiltinPredicates import Expression
+except ImportError:
+    # FuXi 2.1.0 and older do not support calculations, such as math:sum
+
+    class Expression:
+        """Stands in for FuXi's class, so that no argument is taken for a calculation."""
+
 
 # The words for each N3 built-in in FuXi's ``FILTERS`` (``fuxi.Rete.BuiltinPredicates``). As in the ``OWL_DSL_000001``
 # templates, ``{}`` stands for the object, and the subject goes before the phrase: "?v" + "is at least 3".

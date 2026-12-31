@@ -22,6 +22,7 @@ from io import StringIO
 import pytest
 from click.testing import CliRunner
 from fuxi.Horn.HornRules import horn_from_n3
+from fuxi.Rete import BuiltinPredicates
 from pyhornedowl.model import (
     Class,
     DeclareClass,
@@ -201,6 +202,10 @@ def test_builtin_after_a_property_and_a_class_membership_renders():
     assert "None" not in sentence and "Every" not in sentence
 
 
+@pytest.mark.skipif(
+    not hasattr(BuiltinPredicates, "Expression"),
+    reason="needs a FuXi later than 2.1.0, which supports calculations in rules",
+)
 def test_a_calculation_in_a_builtin_is_worded():
     """
     `RuleRenderer` worded a calculation in a rule as code, such as `sum(w, 5)`
@@ -224,15 +229,17 @@ def test_a_calculation_in_a_builtin_is_worded():
 
     ## What the test exercises
 
-    It renders a rule in which `?v` is at least the sum of `?w` and 5. It expects a sentence that names both arguments
-    of the sum, and does not contain `sum(`. It does not require a particular wording.
+    It renders a rule in which `?v` is at least the sum of `?w` and 5, and compares the whole sentence. It is skipped
+    with FuXi 2.1.0 and older, which do not support calculations: they keep `math:sum` and its list as ordinary
+    statements, so the sentence is full of generated names.
     """
     (sentence,) = render(
         HEAD
         + "{ ?x :n ?v . ?x :startsOn ?w . (?w 5) math:sum ?t . ?v math:notLessThan ?t } => { ?x :partOf ?v } ."
     )
-    assert sentence.startswith("If ") and "None" not in sentence
-    assert "sum(" not in sentence and "?w" in sentence and "5" in sentence
+    assert sentence == (
+        "If ?x has the number ?v, ?x starts on ?w, and ?v is at least the sum of ?w and '5', then ?x is part of ?v."
+    )
 
 
 UNLABELLED = """@prefix owl: <http://www.w3.org/2002/07/owl#> .
