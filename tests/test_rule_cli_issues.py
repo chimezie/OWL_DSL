@@ -5,11 +5,9 @@ Replicating tests for defects in the path from an ontology to rule sentences (`o
 found on 2026-12-22, while checking whether those sentences can explain proofs over the same rules. No test ran the
 command.
 
-Each `xfail(strict=True)` test states the correct behaviour and currently fails; its docstring is the body of an issue.
-When a defect is fixed, the test passes, strict mode reports that as a failure, and the marker is removed. The other
-tests pass, and guard the defects that are fixed.
+All of them are fixed, and the tests guard against their return. Each docstring describes the defect as it was.
 
-1. `test_render_rules_words_the_rules_of_an_owl_file` (issue #20, open): the command crashes on every ontology.
+1. `test_render_rules_words_the_rules_of_an_owl_file` (issue #20, fixed): the command crashed on every ontology.
 2. `test_a_subclass_rule_reads_as_an_english_sentence` (issue #17, fixed): a stray variable appeared in the sentence for
    a subclass rule.
 3. `test_a_rule_with_an_existential_head_is_worded` (issue #19, fixed): the conclusion of the rule was worded `None`.
@@ -51,7 +49,7 @@ ONTOLOGY = """
 
 @pytest.fixture
 def owl_file(tmp_path):
-    """The ontology as RDF/XML, which owlready2, py-horned-owl and rdflib can all read."""
+    """The ontology as RDF/XML, which py-horned-owl and rdflib can both read."""
     path = tmp_path / "onto.owl"
     Graph().parse(data=ONTOLOGY, format="turtle").serialize(path, format="xml")
     return path
@@ -73,120 +71,57 @@ def test_control_the_renderer_accepts_a_py_horned_owl_ontology(owl_file):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=TypeError,
-    reason="rule_cli gives RuleRenderer an owlready2 ontology",
-)
-def test_render_rules_words_the_rules_of_an_owl_file(owl_file):
+@pytest.mark.parametrize("serialization", ["owl", "ofn", "owx"])
+def test_render_rules_words_the_rules_of_an_owl_file(owl_file, serialization):
     """
-    `owl_dsl.render_rules` crashes on every ontology: `TypeError: 'NoneType' object is not callable`
+    `owl_dsl.render_rules` crashed on every ontology: `TypeError: 'NoneType' object is not callable`
 
-    **Severity:** High (the command cannot be used) · **Component:** `owl_dsl.rule_cli` (`main`) · **Issue:** #20
+    **Issue:** #20 (fixed)
 
-    ## Summary
+    ## What was wrong
 
-    The command loads the ontology, extracts the Horn rules, and then crashes before it words the first one. The
-    renderer was moved to py-horned-owl, but the command still gives it an owlready2 ontology.
+    The command loaded the ontology, extracted its Horn rules, and then crashed before it worded the first one.
 
-    ## Steps to reproduce
+    ## Why it happened
 
-    Save this as `onto.ttl`, and convert it to RDF/XML (`onto.owl`), for example with rdflib:
+    Two libraries can open an ontology, and their objects are not interchangeable. The command opened the file with
+    *owlready2*, because FuXi, which extracts the rules, needs the rdflib graph that owlready2 offers. It gave the same
+    object to `RuleRenderer`, which words the rules, and which needs an ontology of *py-horned-owl*.
 
-    ```turtle
-    @prefix : <http://example.org/> .
-    @prefix owl: <http://www.w3.org/2002/07/owl#> .
-    @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
-    <http://example.org/> a owl:Ontology .
-    :Disease a owl:Class ; rdfs:label "disease" .
-    :locatedIn a owl:ObjectProperty ; rdfs:label "location" ; rdfs:domain :Disease .
-    ```
-    ```bash
-    owl_dsl.render_rules onto.owl
-    ```
-
-    ## Expected
-
-    The rule and its sentence, of the form "If ?X has ?Y as their location, then ?X is a disease."
-
-    ## Actual
-
-    ```
-    File "src/owl_dsl/renderer.py", in _get_all_property_iris
-    TypeError: 'NoneType' object is not callable
-    ```
+    The renderer called `get_object_properties()`, a method that only py-horned-owl has. For a name that it does not
+    know, owlready2 returns `None` and does not raise an error. The program therefore called `None`, and the message did
+    not say that a method was missing.
 
     ## What the test exercises
 
-    It runs the command on a small ontology with one domain axiom and one subclass axiom, and looks for the sentence for
-    the domain axiom. (The command leaves subclass rules out by default.) The control gives `RuleRenderer` the same
-    file, opened with py-horned-owl, and gets the right sentence.
-
-    ## Root cause
-
-    Two libraries can open an ontology, and their objects are not interchangeable. FuXi, which extracts the rules,
-    needs the rdflib graph that *owlready2* offers. `RuleRenderer`, which words them, needs an ontology of
-    *py-horned-owl*. `main` in `src/owl_dsl/rule_cli.py` opens the file once, with owlready2, and gives that object to
-    both. This is the defect.
-
-    The renderer then calls `get_object_properties()`, a method that only py-horned-owl has. For a name that it does
-    not know, owlready2 returns `None` and does not raise an error. The program therefore calls `None`, and the message
-    does not say that a method is missing.
-
-    `--sqlite-file` passes the same kind of object, and fails in the same way. No test covers it.
-
-    ## How the failure appears
-
-    The test runs the command through Click's `CliRunner`, with `catch_exceptions=False`, so the `TypeError` itself is
-    the failure. It is raised in `renderer.py`, while the renderer is created, but its cause is in `rule_cli.py`.
-
-    ## How to fix
-
-    In `rule_cli.py`, open the file with py-horned-owl as well, as `owl_dsl.cli` does, and give that ontology to
-    `RuleRenderer`. Keep the owlready2 one for FuXi. Two points need care:
-
-    * With `--sqlite-file` there is no OWL file for py-horned-owl to open. Either export the stored ontology first, or
-      drop the option.
-    * `resolve_definition_properties`, on the next line, also receives the ontology. It reads the annotations from the
-      rdflib graph of an owlready2 ontology, and otherwise reads the file again (issue #5).
-
-    ## Debugging
-
-    ### How to run it
-
-    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with `--runxfail`
-    under *Additional Arguments*, so that the `xfail` marker does not hide the failure. `pdb` cannot be used inside
-    `CliRunner`, because it captures the terminal. Rerun the test until it passes:
-
-        until uv run pytest 'tests/test_rule_cli_issues.py::test_render_rules_words_the_rules_of_an_owl_file' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
-
-    ### Breakpoints
-
-    The line numbers are those of commit 89b6fdf. They move as you edit, so search for the code shown.
-
-    1. **The renderer is given the wrong kind of ontology.** `src/owl_dsl/rule_cli.py:171`, `main`,
-       `renderer = RuleRenderer(ontology, ontology_namespace_baseuri, verbose=verbose)`. No condition. The fix belongs
-       here.
-       - `len(program)` is `2`: the rules have been extracted, so FuXi's part works.
-       - `type(ontology)` is owlready2's `Ontology`. **This is the defect.** After the fix, the renderer receives a
-         `PyIndexedOntology`.
-       - After the fix: still stops.
-    2. **The call that fails.** `src/owl_dsl/renderer.py:336`, `_get_all_property_iris`,
-       `result.update(self.ontology.get_object_properties())`. No condition. This line only shows the defect.
-       - `self.ontology.get_object_properties` is `None` now, and a method after the fix.
-       - `self.ontology.no_such_name` is also `None` now. owlready2 gives this answer for any unknown name, which
-         explains the unclear message.
-       - After the fix: still stops, but does not raise.
-
-    Replicating test: `tests/test_rule_cli_issues.py::test_render_rules_words_the_rules_of_an_owl_file`
+    It runs the command on a small ontology with one domain axiom and one subclass axiom, and looks for both sentences.
+    It does so in RDF/XML, in OWL functional syntax and in OWL/XML.
     """
-    result = CliRunner().invoke(main, [str(owl_file)], catch_exceptions=False)
+    path = owl_file.with_name(f"rules.{serialization}")
+    pyhornedowl.open_ontology(str(owl_file)).save_to_file(str(path))
+    result = CliRunner().invoke(
+        main, ["--no-skip-subclass-rules", str(path)], catch_exceptions=False
+    )
     assert result.exit_code == 0
+    lines = result.output.splitlines()
+    assert "Every heart is an organ." in lines
     assert any(
         line.startswith("If ?X has ?")
         and line.endswith(" as their location, then ?X is a disease.")
-        for line in result.output.splitlines()
+        for line in lines
     )
+
+
+def test_render_rules_needs_an_existing_file(tmp_path):
+    """
+    `owl_dsl.render_rules` names the file that it cannot find
+
+    py-horned-owl takes a path that does not exist for the text of an ontology, and complains about its syntax. The
+    command therefore checks the path itself.
+    """
+    result = CliRunner().invoke(main, [str(tmp_path / "missing.owl")])
+    assert result.exit_code == 2
+    assert "missing.owl" in result.output and "does not exist" in result.output
 
 
 # --- 2. subclass rules ------------------------------------------------------------------------------------------------

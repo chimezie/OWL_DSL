@@ -40,6 +40,9 @@ The 1.0 release marks a fundamental shift from a lightweight rendering utility t
   that it cannot word. It used to write `None` into the sentence.
 - "Every ..." is used only if the whole conclusion of a rule is about the member
   of the class. Other rules read "If ..., then ...".
+- **BREAKING**: `owl_dsl.render_rules` reads the ontology only from a file, and no
+  longer has the `--sqlite-file` option. It does no reasoning, so it does not
+  use owlready2.
 - FuXi 2.1.0 or later is required. Calculations in rules, such as `math:sum`,
   need a FuXi later than 2.1.0.
 
@@ -53,6 +56,8 @@ The 1.0 release marks a fundamental shift from a lightweight rendering utility t
 - The conclusion of a rule from one property to another names its subject (#18).
 - A conclusion about something unnamed is worded: "Every heart has some organ as
   their location." It used to be `None` (#19).
+- `owl_dsl.render_rules` no longer crashes on every ontology, and reads every format
+  that py-horned-owl does (#20).
 - Ontologies in OWL functional syntax and OWL/XML can be rendered. They used to
   stop with a `ParserError` (#5).
 - `OWL_DSL_000006` on an ontology no longer raises an `AttributeError`.
