@@ -13,7 +13,7 @@ from typing import Any
 from fuxi.Rete.BuiltinPredicates import LOG_NS, MATH_NS, STRING_NS, Expression
 from fuxi.Rete.RuleStore import N3Builtin
 from pyhornedowl import PyIndexedOntology
-from rdflib import RDF, RDFS, URIRef, Variable
+from rdflib import BNode, RDF, RDFS, URIRef, Variable
 
 from fuxi.Horn import PositiveConditions
 from fuxi.Horn.PositiveConditions import And, Uniterm
@@ -168,8 +168,9 @@ class RuleRenderer(CNLRenderer):
 
         Dispatches to :meth:`render_rule_component` for body and head, then
         assembles the final sentence.  A body that is a single class-membership
-        Uniterm (``?x rdf:type :C``) produces the ``"Every …"`` form; any other
-        body produces the ``"If …, then …"`` conditional form.
+        Uniterm (``?x rdf:type :C``), with a head that is about ``?x``, produces
+        the ``"Every …"`` form; any other rule produces the ``"If …, then …"``
+        conditional form (see :meth:`subject_named_by_every`).
 
         Args:
             rule: A FuXi ``HornClause`` (element of the list returned by
@@ -198,18 +199,50 @@ class RuleRenderer(CNLRenderer):
                 else rule.declare
             )
         ]
+        named_subject = self.subject_named_by_every(rule)
         head = self.render_rule_component(
             rule.formula.head,
-            body_is_conjunction=isinstance(rule.formula.body, And),
+            named_subject=named_subject,
             body_variables=variables,
         )
-        body = self.render_rule_component(rule.formula.body, rendering_body=True)
+        body = self.render_rule_component(
+            rule.formula.body, named_subject=named_subject, rendering_body=True
+        )
         rule_phrase = (
             f"{body} {head}."
-            if body.startswith("Every ")
+            if named_subject is not None
             else f"If {body}, then {head}."
         )
         return rule_phrase
+
+    def subject_named_by_every(self, rule) -> Variable | None:
+        """Return the variable that ``"Every …"`` names in the sentence for *rule*.
+
+        ``"Every heart …"`` suits a rule only if its body is a single class
+        membership, such as ``?x a :Heart``, and its head is about the same
+        ``?x``.  A head about something else needs the conditional form: ``"If ?x
+        is a heart, then …"``.
+
+        Statements about a blank node do not count, because they only describe
+        something unnamed that another statement of the head mentions.
+
+        Args:
+            rule: A FuXi ``HornClause``.
+
+        Returns:
+            The subject of the body, or ``None`` if the rule needs the
+            conditional form.
+        """
+        body = rule.formula.body
+        if not (isinstance(body, Uniterm) and self.is_class_membership_uniterm(body)):
+            return None
+        subject = body.arg[0]
+        head_subjects = {
+            statement.arg[0]
+            for statement in rule.formula.head  # a Uniterm yields itself
+            if not isinstance(statement.arg[0], BNode)
+        }
+        return subject if head_subjects == {subject} else None
 
     def get_term_label(self, term: str) -> str:
         """Return the ``rdfs:label`` of an ontology entity identified by IRI.
@@ -247,7 +280,7 @@ class RuleRenderer(CNLRenderer):
     def render_rule_component(
         self,
         rule_component: PositiveConditions,
-        body_is_conjunction: bool = False,
+        named_subject: Variable | None = None,
         body_variables: list[Variable] | None = None,
         rendering_body: bool = False,
         in_conjunction: bool = False,
@@ -258,14 +291,15 @@ class RuleRenderer(CNLRenderer):
 
         **Single Uniterm** — a triple pattern ``(subject, predicate, object)``:
 
-        * ``rdf:type`` predicate → class membership.  As the whole body:
-          ``"Every <label>"``.  In a head, or as one of several conditions
-          (``in_conjunction``): ``"?x is a(n) <label>"``.
+        * ``rdf:type`` predicate → class membership.  As the whole body, if its
+          subject is *named_subject*: ``"Every <label>"``.  Otherwise:
+          ``"?x is a(n) <label>"``.
         * Other predicate → property assertion.  The registered CNL template for
           the predicate (index 0, singular form) is filled with the rendered
-          object term.  When ``body_is_conjunction`` is ``False`` (universal
-          rule), the subject variable is prepended to the head phrase so the
-          rule reads fluently.
+          object term.
+
+        Any other statement begins with its subject, unless the subject is
+        *named_subject*, which ``"Every <label>"`` has already named.
 
         **Conjunction (And)** — iterates over member Uniterms, interleaving
         class-membership Uniterms immediately before the property triples that
@@ -276,9 +310,12 @@ class RuleRenderer(CNLRenderer):
         Args:
             rule_component: A :class:`~fuxi.Horn.PositiveConditions.Uniterm` or
                 :class:`~fuxi.Horn.PositiveConditions.And`.
-            body_is_conjunction: ``True`` when the rule body is an ``And`` node.
-                Suppresses subject-prefix output for head Uniterms (the subject
-                is already named in the body).
+            named_subject: The variable that the body names with ``"Every …"``,
+                such as ``?x`` in ``"Every heart"``.  The body is worded in this
+                way only if its subject is this variable.  A statement
+                in the head leaves its subject out if it is this variable:
+                ``"is an organ"``.  ``None`` means that no subject has been
+                named, so every statement names its own: ``"?x is an organ"``.
             body_variables: Variables declared in the rule body, used when
                 rendering the head of a conjunction-body rule.
             rendering_body: ``True`` when rendering the body fragment; affects
@@ -288,8 +325,8 @@ class RuleRenderer(CNLRenderer):
                 ``And``, rather than the whole body or head.  A class
                 membership in a body is then worded ``"?x is a(n) …"``, because
                 ``"Every …"`` is right only when it is the whole body.  Unlike
-                ``body_is_conjunction``, which tells the head about the body,
-                this describes the component itself.
+                *named_subject*, which is about the whole rule, this
+                describes the component itself.
 
         Returns:
             The rendered phrase fragment (no trailing punctuation).
@@ -304,18 +341,22 @@ class RuleRenderer(CNLRenderer):
             object_term = rule_component.arg[-1]
             if self.is_class_membership_uniterm(rule_component):
                 class_label = self.get_term_label(object_term)
-                if rendering_body and not in_conjunction:
+                if (
+                    rendering_body
+                    and not in_conjunction
+                    and rule_component.arg[0] == named_subject
+                ):
                     # Universal antecedent: "Every <C>"
                     return f"Every {class_label}"
                 else:
-                    # Class-membership in a head/consequent: "?x is a(n) <C>"
-                    subject_terms = ", ".join(
-                        v.n3() for v in set(rule_component.variables)
+                    # "?x is a(n) <C>", or "is a(n) <C>" if "Every ..." has named ?x
+                    subject = rule_component.arg[0]
+                    subject_prefix = (
+                        f"{self.render_condition_argument(subject)} "
+                        if subject != named_subject
+                        else ""
                     )
-                    return (
-                        f"{subject_terms} is "
-                        f"{prefix_with_indefinite_article(class_label)}"
-                    )
+                    return f"{subject_prefix}is {prefix_with_indefinite_article(class_label)}"
             else:
                 custom_phrases = self.relevant_role_restriction_cnl_phrasing.get(
                     rule_component.op
@@ -323,24 +364,17 @@ class RuleRenderer(CNLRenderer):
                 if custom_phrases is None:
                     prop_label = self.get_term_label(rule_component.op)
                     custom_phrases = (f"has {{}} as their {prop_label}",)
-                if any(map(lambda i: isinstance(i, Variable), rule_component.arg)):
-                    subject, object_ = rule_component.arg
-                    # Prepend the subject only when it is not already named by an
-                    # enclosing "Every <C>" antecedent.  Body triples and the head
-                    # of a conjunction-body rule keep their explicit subject; the
-                    # head of a universal ("Every ...") rule drops it.
-                    subject_prefix = (
-                        f"{self.render_condition_argument(subject)} "
-                        if (rendering_body or body_is_conjunction)
-                        else ""
-                    )
-                    return (
-                        f"{subject_prefix}"
-                        f"{custom_phrases[0].format(self.render_condition_argument(object_))}"
-                    )
-                else:
-                    term_label = self.render_condition_argument(object_term)
-                    return custom_phrases[0].format(term_label)
+                subject, object_ = rule_component.arg
+                # Leave the subject out only if "Every <C>" has already named it.
+                subject_prefix = (
+                    f"{self.render_condition_argument(subject)} "
+                    if subject != named_subject
+                    else ""
+                )
+                return (
+                    f"{subject_prefix}"
+                    f"{custom_phrases[0].format(self.render_condition_argument(object_))}"
+                )
         elif isinstance(rule_component, N3Builtin):
             if rule_component.uri not in N3_BUILTIN_PHRASES:
                 raise NotImplementedError(
@@ -361,7 +395,10 @@ class RuleRenderer(CNLRenderer):
             items = [
                 (
                     self.render_rule_component(
-                        i, rendering_body=rendering_body, in_conjunction=True
+                        i,
+                        named_subject=named_subject,
+                        rendering_body=rendering_body,
+                        in_conjunction=True,
                     ),
                     i,
                 )

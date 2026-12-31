@@ -6,13 +6,17 @@ found on 2026-12-22, while checking whether those sentences can explain proofs o
 command.
 
 Each `xfail(strict=True)` test states the correct behaviour and currently fails; its docstring is the body of an issue.
-When a defect is fixed, the test passes, strict mode reports that as a failure, and the marker is removed. The control
-tests pass today.
+When a defect is fixed, the test passes, strict mode reports that as a failure, and the marker is removed. The other
+tests pass, and guard the defects that are fixed.
 
-1. `test_render_rules_words_the_rules_of_an_owl_file`: the command crashes on every ontology.
-2. `test_a_subclass_rule_reads_as_an_english_sentence`: a stray variable appears in the sentence for a subclass rule.
-3. `test_a_rule_with_an_existential_head_is_worded`: the conclusion of the rule is worded `None`.
-4. `test_a_property_head_keeps_its_subject_after_a_property_body`: the conclusion does not say what it is about.
+1. `test_render_rules_words_the_rules_of_an_owl_file` (issue #20, open): the command crashes on every ontology.
+2. `test_a_subclass_rule_reads_as_an_english_sentence` (issue #17, fixed): a stray variable appeared in the sentence for
+   a subclass rule.
+3. `test_a_rule_with_an_existential_head_is_worded` (issue #19, open): the conclusion of the rule is worded `None`.
+4. `test_a_property_head_keeps_its_subject_after_a_property_body` (issue #18, fixed): the conclusion did not say what it
+   is about.
+5. `test_a_conclusion_about_something_else_is_a_conditional` (fixed): "Every heart ..." went on with a conclusion about
+   something other than the heart.
 
 Built-ins, and rule bodies that mix classes and properties, are covered in `test_rule_renderer_n3_gaps.py`.
 """
@@ -192,105 +196,32 @@ def test_render_rules_words_the_rules_of_an_owl_file(owl_file):
 # --- 2. subclass rules ------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason='the head of an "Every ..." rule keeps its variable',
-)
 def test_a_subclass_rule_reads_as_an_english_sentence(owl_file):
     """
-    `RuleRenderer`: the sentence for a subclass rule contains a stray variable ("Every heart ?x is an organ.")
+    `RuleRenderer`: the sentence for a subclass rule contained a stray variable ("Every heart ?x is an organ.")
 
-    **Severity:** Low (wording) · **Component:** `owl_dsl.rule_renderer` (`render_rule_component`) · **Issue:** #17
+    **Issue:** #17 (fixed)
 
-    ## Summary
+    ## What was wrong
 
-    A rule that says that one class is below another is worded "Every heart ?x is an organ." The variable does not
+    A rule that says that one class is below another was worded "Every heart ?x is an organ." The variable does not
     belong there. This is the simplest kind of rule, and the most frequent one in an ontology's rules.
-    `owl_dsl.render_rules` hides these rules by default, but `render_rule` and `--no-skip-subclass-rules` show them.
 
-    ## Steps to reproduce
-
-    With the ontology in this file, saved as `onto.owl`:
-
-    ```python
-    from io import StringIO
-    import pyhornedowl
-    from fuxi.Horn.HornRules import horn_from_n3
-    from owl_dsl.rule_renderer import RuleRenderer
-
-    renderer = RuleRenderer(pyhornedowl.open_ontology('onto.owl'), 'http://example.org/')
-    rule, = horn_from_n3(StringIO('@prefix : <http://example.org/> . { ?x a :Heart } => { ?x a :Organ } .'))
-    print(renderer.render_rule(rule))
-    ```
-
-    ## Expected
-
-    `Every heart is an organ.`
-
-    ## Actual
-
-    `Every heart ?x is an organ.`
-
-    ## What the test exercises
-
-    It renders the rule above and compares the whole sentence.
-
-    ## Root cause
+    ## Why it happened
 
     A *rule* such as `{ ?x a :Heart } => { ?x a :Organ }` has a *body*, the conditions before the arrow, and a *head*,
     the conclusion after it. The library FuXi reads the rule, and `RuleRenderer` words it: `render_rule_component`
     words one part at a time, and `render_rule` joins the text of the body and the text of the head into a sentence.
 
-    Whether the head should name its subject depends on how the body is worded:
+    Whether the head should name its subject depends on how the body is worded. "Every heart ..." has named the subject
+    already, and the head must not repeat it. After "If ..., then", a new clause starts, and it needs its subject.
 
-    * one class membership: "Every heart ...". The subject has been named, and the head must not repeat it.
-    * several conditions: "If ... and ..., then". The head starts a new clause, and needs its subject.
-    * one property statement: "If ?x has ?y ..., then". The head needs its subject here too.
+    `render_rule_component` always put the variable first in a head that is a class membership. It could not do better,
+    because it was told only whether the body has several conditions, and not whether the body names the subject.
 
-    `render_rule_component` words a head that is a class membership on line 210, and always puts the variable first.
-    That is wrong in the first case, which is this rule. The parameter `body_is_conjunction` does not help: it says
-    whether the body has several conditions, so it is `False` in the first case and in the third.
+    ## What the test exercises
 
-    ## How the failure appears
-
-    The test fails with an `AssertionError` that shows the expected and the actual sentence. No error is raised in the
-    renderer.
-
-    ## How to fix
-
-    The head needs to know whether the body was worded "Every ...". `render_rule` knows the body, so it can pass that
-    on, and line 210 can leave the subject out. The same information corrects issue #18
-    (`test_a_property_head_keeps_its_subject_after_a_property_body`), where the subject is missing.
-
-    The tempting fix is to name the subject only if `body_is_conjunction` is true. It passes this test, but gives "If
-    ?x has ?y as their location, then is a disease." for the third case.
-    `test_control_the_renderer_accepts_a_py_horned_owl_ontology` guards against that.
-
-    ## Debugging
-
-    ### How to run it
-
-    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with `--runxfail`
-    under *Additional Arguments*, so that the `xfail` marker does not hide the failure. Rerun the test until it passes:
-
-        until uv run pytest 'tests/test_rule_cli_issues.py::test_a_subclass_rule_reads_as_an_english_sentence' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
-
-    ### Breakpoints
-
-    The line numbers are those of commit 89b6fdf. They move as you edit, so search for the code shown. Both are in
-    `src/owl_dsl/rule_renderer.py`. `render_rule` words the head first.
-
-    1. **The head names the subject.** Line 210, `render_rule_component`, `f"{subject_terms} is "`. No condition.
-       - `subject_terms` is `'?x'`, the stray variable. **This is the defect**: the line adds it in every case.
-       - `body_is_conjunction` is `False`. This is all that the head knows about the body, and it is not enough.
-       - After the fix: may still stop, but the variable is left out of the text.
-    2. **The two parts are joined.** Line 111, `render_rule`, `if body.startswith("Every ")`. No condition.
-       - `body` is `'Every heart'`, now and after the fix. It has named the subject.
-       - `head` is `'?x is an organ'` now, which names it again, and `'is an organ'` after the fix.
-       - After the fix: still stops.
-
-    Replicating test: `tests/test_rule_cli_issues.py::test_a_subclass_rule_reads_as_an_english_sentence`
+    It renders `{ ?x a :Heart } => { ?x a :Organ }`, and compares the whole sentence.
     """
     renderer = RuleRenderer(pyhornedowl.open_ontology(str(owl_file)), BASE)
     (rule,) = horn_from_n3(
@@ -416,11 +347,6 @@ def test_a_rule_with_an_existential_head_is_worded(owl_file):
 # --- 4. property heads after a property body --------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="the head of a rule with a single property atom in its body loses its subject",
-)
 @pytest.mark.parametrize(
     "head, conclusion",
     [
@@ -433,112 +359,30 @@ def test_a_property_head_keeps_its_subject_after_a_property_body(
     owl_file, head, conclusion
 ):
     """
-    `RuleRenderer`: a rule from one property to another loses its subject ("If ?x has ?y as their location, then has ...")
+    `RuleRenderer`: a rule from one property to another lost its subject ("If ?x has ?y as their location, then has ...")
 
-    **Severity:** Medium (the sentence is ambiguous) · **Component:** `owl_dsl.rule_renderer` (`render_rule_component`)
-    · **Issue:** #18
+    **Issue:** #18 (fixed)
 
-    ## Summary
+    ## What was wrong
 
-    When a rule has one property atom in its body and one in its head, the conclusion does not name its subject. Subproperty
-    axioms and inverse properties give rules of this form. For an inverse, the reader takes the wrong subject from the
-    condition, so the sentence says something else than the rule.
+    When a rule had one property statement in its body and one in its head, the conclusion did not name its subject.
+    Subproperty axioms and inverse properties give rules of this form. For an inverse, the reader took the wrong subject
+    from the condition, so the sentence said something else than the rule.
 
-    ## Steps to reproduce
+    ## Why it happened
 
-    With the ontology in this file, saved as `onto.owl`:
+    This is the counterpart of `test_a_subclass_rule_reads_as_an_english_sentence`, which explains when the *head* of a
+    rule (its conclusion) should name its subject.
 
-    ```python
-    from io import StringIO
-    import pyhornedowl
-    from fuxi.Horn.HornRules import horn_from_n3
-    from owl_dsl.rule_renderer import RuleRenderer
-
-    renderer = RuleRenderer(pyhornedowl.open_ontology('onto.owl'), 'http://example.org/')
-    for head in ('?x :near ?y', '?y :near ?x'):
-        rule, = horn_from_n3(StringIO(
-            f'@prefix : <http://example.org/> . {{ ?x :locatedIn ?y }} => {{ {head} }} .'))
-        print(renderer.render_rule(rule))
-    ```
-
-    ## Expected
-
-    ```
-    If ?x has ?y as their location, then ?x has ?y as their near.
-    If ?x has ?y as their location, then ?y has ?x as their near.
-    ```
-
-    ## Actual
-
-    ```
-    If ?x has ?y as their location, then has ?y as their near.
-    If ?x has ?y as their location, then has ?x as their near.
-    ```
+    `render_rule_component` named the subject of a property statement in a head only if the *body* (the conditions) had
+    several conditions. A body with a single condition can be a class membership, "Every heart ...", after which the
+    subject should be left out. It can also be a property statement, "If ?x has ?y ..., then", after which the subject
+    is needed. The two were not told apart.
 
     ## What the test exercises
 
-    It renders both rules, and compares each whole sentence. (`:near` has no label, so its name is used.)
-
-    ## Root cause
-
-    A *rule* such as `{ ?x a :Heart } => { ?x a :Organ }` has a *body*, the conditions before the arrow, and a *head*,
-    the conclusion after it. The library FuXi reads the rule, and `RuleRenderer` words it: `render_rule_component`
-    words one part at a time, and `render_rule` joins the text of the body and the text of the head into a sentence.
-
-    Whether the head should name its subject depends on how the body is worded:
-
-    * one class membership: "Every heart ...". The subject has been named, and the head must not repeat it.
-    * several conditions: "If ... and ..., then". The head starts a new clause, and needs its subject.
-    * one property statement: "If ?x has ?y ..., then". The head needs its subject here too.
-
-    `render_rule_component` words a head that is a property statement on lines 226 to 230, and names the subject only
-    if `body_is_conjunction` is true. That parameter says whether the body has several conditions. It is `False` in the
-    first case, where the subject should be left out, but also in the third, which is this rule. This is the defect.
-
-    ## How the failure appears
-
-    The test fails with an `AssertionError` that shows the expected and the actual sentence. No error is raised in the
-    renderer.
-
-    ## How to fix
-
-    This is the counterpart of `test_a_subclass_rule_reads_as_an_english_sentence` (issue #17). The head needs to know
-    whether the body was worded "Every ...", and not whether it is a conjunction. `render_rule` knows the body, so it
-    can pass that on. The same information corrects both kinds of head.
-
-    The tempting fix is to name the subject in every head. It passes this test, but turns "Every Web Slinger has flying
-    as their means of locomotion." into "Every Web Slinger ?slinger has ...". `test_rule_rendering` in
-    `tests/test_introspective_rule_rendering.py` guards against that.
-
-    ## Debugging
-
-    ### How to run it
-
-    The failure happens in the test process. In PyCharm, debug the pytest configuration for this test, with `--runxfail`
-    under *Additional Arguments*, so that the `xfail` marker does not hide the failure. The test runs twice, as
-    `[same-direction]` and `[inverse]`; the values are those of the first. Rerun the test until it passes:
-
-        until uv run pytest 'tests/test_rule_cli_issues.py::test_a_property_head_keeps_its_subject_after_a_property_body' --runxfail -q --tb=short; do read -p 'Edit, then press Enter to rerun… '; done
-
-    ### Breakpoints
-
-    The line numbers are those of commit 89b6fdf. They move as you edit, so search for the code shown. Both are in
-    `src/owl_dsl/rule_renderer.py`.
-
-    1. **The subject is left out.** Line 226, `render_rule_component`, `subject_prefix = (`. Condition:
-       `not rendering_body`, which selects the head.
-       - `subject` is the variable `x`: the subject is known at this point.
-       - `body_is_conjunction` is `False`, and the statement uses it to decide. **This is the defect.**
-       - Step over the statement. `subject_prefix` is `''` now, and `'?x '` after the fix.
-       - After the fix: may still stop.
-    2. **The two parts are joined.** Line 111, `render_rule`, `if body.startswith("Every ")`. No condition.
-       - `body` is `'?x has ?y as their location'`, now and after the fix. It does not start with "Every ", so the
-         sentence will be "If ..., then ...".
-       - `head` is `'has ?y as their near'` now, without a subject, and `'?x has ?y as their near'` after the fix. For
-         `[inverse]` it is `'has ?x as their near'` now, where a reader would take the wrong subject.
-       - After the fix: still stops.
-
-    Replicating test: `tests/test_rule_cli_issues.py::test_a_property_head_keeps_its_subject_after_a_property_body`
+    It renders a rule whose head has the same subject as its body, and one whose head has the inverse direction. It
+    compares each whole sentence. (`:near` has no label, so its name is used.)
     """
     renderer = RuleRenderer(pyhornedowl.open_ontology(str(owl_file)), BASE)
     (rule,) = horn_from_n3(
@@ -548,3 +392,53 @@ def test_a_property_head_keeps_its_subject_after_a_property_body(
         renderer.render_rule(rule)
         == f"If ?x has ?y as their location, then {conclusion}."
     )
+
+
+# --- 5. conclusions about something else ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "head, conclusion",
+    [
+        (":Organ :near ?x", "organ has ?x as their near"),
+        (":Organ a :Disease", "organ is a disease"),
+        (
+            "?x a :Organ . :Organ :near ?x",
+            "?x is an organ and organ has ?x as their near",
+        ),
+    ],
+    ids=["property", "class-membership", "one-of-several"],
+)
+def test_a_conclusion_about_something_else_is_a_conditional(owl_file, head, conclusion):
+    """
+    `RuleRenderer`: "Every heart ..." went on with a conclusion that is not about the heart
+
+    **Issue:** none. It was found while issues #17 and #18 were being fixed, and is fixed with them.
+
+    ## What was wrong
+
+    The rule "if ?x is a heart, then the organ is near ?x" was worded "Every heart has ?x as their near." This is false:
+    it is the organ that has it. When the subject was no longer left out, the sentence became "Every heart organ has ?x
+    as their near.", which is not English, and does not say what `?x` is.
+
+    ## Why it happened
+
+    A *rule* such as `{ ?x a :Heart } => { ?x a :Organ }` has a *body*, the conditions before the arrow, and a *head*,
+    the conclusion after it. The library FuXi reads the rule, and `RuleRenderer` words it: `render_rule_component`
+    words one part at a time, and `render_rule` joins the text of the body and the text of the head into a sentence.
+
+    If the body is a single class membership, the sentence began with "Every heart", whatever the head was about. This
+    form suits only a head that says something about each heart, because "heart" becomes the subject of the sentence.
+    `render_rule` looked at the body alone when it chose the form.
+
+    ## What the test exercises
+
+    It renders rules with the body `?x a :Heart` and a head that is about `:Organ`: a property statement, a class
+    membership, and two statements of which only one is about `?x`. It expects the form "If ?x is a heart, then ...",
+    and compares each whole sentence. `test_a_subclass_rule_reads_as_an_english_sentence` covers a head about `?x`.
+    """
+    renderer = RuleRenderer(pyhornedowl.open_ontology(str(owl_file)), BASE)
+    (rule,) = horn_from_n3(
+        StringIO(f"@prefix : <{BASE}> . {{ ?x a :Heart }} => {{ {head} }} .")
+    )
+    assert renderer.render_rule(rule) == f"If ?x is a heart, then {conclusion}."
